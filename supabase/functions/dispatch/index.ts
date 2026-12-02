@@ -6,6 +6,7 @@ import {makeVoiceSynthesizer} from './voice.mjs';
 import {makeLiveSessionCreator} from './live.mjs';
 import {makeHomeBaseAgent,loadOpenMeteoForecast} from './agent.mjs';
 import {withAllowedOrigin} from './cors.mjs';
+import {makeSurgeReader} from './surge.mjs';
 const engine=(globalThis as any).HomeBaseDispatch;
 // Text intelligence runs on Claude when ANTHROPIC_API_KEY is set (AI_PROVIDER=openai forces OpenAI).
 // GPT voice and GPT Live stay OpenAI-only and switch on only when OPENAI_API_KEY is set; without it
@@ -30,6 +31,8 @@ const translateLanguage=makeLanguageTranslator({provider,apiKey:textKey,model:fa
 const gptVoiceEnabled=Deno.env.get('GPT_VOICE_ENABLED')==='true'&&!!openaiKey;
 const synthesizeVoice=gptVoiceEnabled?makeVoiceSynthesizer({apiKey:openaiKey,model:Deno.env.get('OPENAI_TTS_MODEL')||'gpt-4o-mini-tts'}):async()=>({configured:false,provider:'gpt_voice_off'});
 const createLiveSession=gptVoiceEnabled?makeLiveSessionCreator({apiKey:openaiKey,liveModel:Deno.env.get('OPENAI_LIVE_MODEL')||'gpt-live-1',backendModel:Deno.env.get('OPENAI_LIVE_BACKEND_MODEL')||'gpt-6-luna'}):null;
+// Driver surge screenshots: vision model only, never the chat model.
+const surgeReader=provider==='anthropic'&&claudeKey?makeSurgeReader({apiKey:claudeKey,model:claudeVisionModel}):null;
 Deno.serve(withAllowedOrigin(async(request:Request)=>{
  const client=createClient(Deno.env.get('SUPABASE_URL')!,Deno.env.get('SUPABASE_ANON_KEY')!,{global:{headers:{Authorization:request.headers.get('Authorization')||''}},auth:{persistSession:false,autoRefreshToken:false}});
  const agent=makeHomeBaseAgent({provider,apiKey:textKey,fastModel:claudeFastModel,visionModel:provider==='anthropic'?claudeVisionModel:undefined,model:provider==='anthropic'?claudeModel:Deno.env.get('OPENAI_AGENT_MODEL')||Deno.env.get('OPENAI_LIVE_BACKEND_MODEL')||'gpt-6-luna',
@@ -46,7 +49,7 @@ Deno.serve(withAllowedOrigin(async(request:Request)=>{
  const entitlements={allowance:async()=>({...(await rpc('my_ai_allowance')||{}),gpt_voice:gptVoiceEnabled}),
   claim:async(userId:string,operation:string,image:boolean)=>{const {data,error}=await usageDb.rpc('claim_ai_usage',{p_user:userId,p_operation:operation,p_image:image});if(error)throw Object.assign(new Error(error.message),{code:error.message});return data;},
   release:async(id:number,userId:string)=>{const {error}=await usageDb.rpc('release_ai_usage',{p_usage:id,p_user:userId});if(error)throw error;},start:()=>rpc('start_voice_session'),heartbeat:(id:string)=>rpc('heartbeat_voice_session',{p_session:id}),end:(id:string,reason:string)=>rpc('end_voice_session',{p_session:id,p_reason:reason})};
- return makeDispatchHandler({engine,parseLanguage,translateLanguage,synthesizeVoice,createLiveSession,agent,entitlements,
+ return makeDispatchHandler({engine,parseLanguage,translateLanguage,synthesizeVoice,createLiveSession,agent,surgeReader,entitlements,
   authenticate:async(token:string)=>{const {data,error}=await client.auth.getUser(token.slice(7));if(error)throw error;return data.user;},
   loadState:async(userId:string)=>{const {data,error}=await client.from('driver_dispatch_state').select('settings').eq('user_id',userId).maybeSingle();if(error)throw error;return data?.settings||{};},
   loadTrips:async(userId:string)=>{const {data,error}=await client.from('dispatch_recommendations').select('outcome').eq('user_id',userId).not('outcome','is',null).limit(500);if(error)throw error;return(data||[]).map((r:any)=>r.outcome);}

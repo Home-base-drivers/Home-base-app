@@ -1,6 +1,6 @@
 import {failureDetails} from './errors.mjs';
 // Shared foreground dispatch endpoint. Auth is checked before reading private driver data.
-export function makeDispatchHandler({engine,authenticate,loadState,loadTrips,parseLanguage,translateLanguage,synthesizeVoice,createLiveSession,agent,entitlements=null,reportFailure=details=>console.error(JSON.stringify({event:'homebase_dispatch_failure',...details}))}) {
+export function makeDispatchHandler({engine,authenticate,loadState,loadTrips,parseLanguage,translateLanguage,synthesizeVoice,createLiveSession,agent,surgeReader=null,entitlements=null,reportFailure=details=>console.error(JSON.stringify({event:'homebase_dispatch_failure',...details}))}) {
  const headers={'Content-Type':'application/json','Access-Control-Allow-Origin':'https://home-base-drivers.github.io','Access-Control-Allow-Headers':'authorization,apikey,content-type,x-client-info','Access-Control-Allow-Methods':'POST,OPTIONS'};
  const response=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{...headers,'Cache-Control':'no-store'}});
  const failure=(error,operation)=>{const details=failureDetails(error),requestId=globalThis.crypto?.randomUUID?.()||'unavailable';reportFailure({operation,request_id:requestId,...details});const status=PAYWALL.has(details.code)?402:['ai_not_configured','ai_no_credit'].includes(details.code)?503:details.code==='ai_timeout'?504:details.code==='ai_provider_error'?502:400;return response({error:error?.message||'Home Base AI is unavailable.',...details,request_id:requestId},status)};
@@ -8,7 +8,7 @@ export function makeDispatchHandler({engine,authenticate,loadState,loadTrips,par
  // answers up to finite daily/monthly limits recorded by the server (we pay per
  // message); GPT voices and GPT Live are Pro only.
  const PAYWALL=new Set(['plan_required','voice_minutes_used_up','daily_messages_used_up','monthly_messages_used_up','daily_images_used_up','free_pool_used_up','email_unconfirmed']);
- const METERED=new Set(['agent','agent-result','chat','translate','voice']);
+ const METERED=new Set(['agent','agent-result','chat','translate','voice','surge-read']);
  const PAYWALL_TEXT={
   plan_required:'GPT voices and GPT Live are part of Home Base Pro. Home Base AI answers keep working with your phone\'s voice.',
   voice_minutes_used_up:'This month\'s GPT Live minutes are used. Voice continues with your phone\'s voice, or add minutes.',
@@ -28,8 +28,8 @@ export function makeDispatchHandler({engine,authenticate,loadState,loadTrips,par
   if(!user?.id||user.is_anonymous)return response({error:'Sign in first'},401);
   let operation='dispatch';try{
    const raw=await request.text();if(raw.length>6_000_000)return response({error:'Request too large',code:'too_large'},413);
-   const payload0=JSON.parse(raw);if(raw.length>65536&&!['agent','chat'].includes(payload0.operation))return response({error:'Request too large',code:'too_large'},413);
-   const payload=payload0;if(!['score','recommend','chat','agent','agent-result','translate','voice','live-session','live-heartbeat','live-end','allowance'].includes(payload.operation))return response({error:'Unsupported operation'},400);operation=payload.operation;
+   const payload0=JSON.parse(raw);if(raw.length>65536&&!['agent','chat','surge-read'].includes(payload0.operation))return response({error:'Request too large',code:'too_large'},413);
+   const payload=payload0;if(!['score','recommend','chat','agent','agent-result','translate','voice','live-session','live-heartbeat','live-end','allowance','surge-read'].includes(payload.operation))return response({error:'Unsupported operation'},400);operation=payload.operation;
    if(payload.operation==='allowance'){if(!entitlements)return response({plan:'unmetered'});return response(await entitlements.allowance());}
    if(payload.operation==='live-heartbeat'||payload.operation==='live-end'){
     if(!entitlements)return response({open:false});const id=String(payload.voiceSessionId||'');if(!/^[0-9a-f-]{36}$/i.test(id))return response({error:'Unknown voice session'},400);
@@ -38,7 +38,7 @@ export function makeDispatchHandler({engine,authenticate,loadState,loadTrips,par
    let usage=null;
    if(entitlements&&METERED.has(payload.operation)){
     if(payload.operation==='voice'){const allowance=await entitlements.allowance();if(allowance?.plan!=='pro')throw planError(Error('plan_required'));}
-    const image=['agent','chat'].includes(payload.operation)&&Array.isArray(payload.attachments)&&payload.attachments.length>0;
+    const image=payload.operation==='surge-read'||['agent','chat'].includes(payload.operation)&&Array.isArray(payload.attachments)&&payload.attachments.length>0;
     try{usage=await entitlements.claim(user.id,payload.operation,image);}catch(e){throw planError(e);}
    }
    const metered=async fn=>{try{return await fn();}catch(e){if(usage?.usage_id&&refusedByProvider(e))await entitlements.release(usage.usage_id,user.id).catch(()=>{});throw e;}};
@@ -59,6 +59,7 @@ export function makeDispatchHandler({engine,authenticate,loadState,loadTrips,par
     // Keep the actual media type in a dedicated header so the browser can still identify the audio.
     return new Response(result.audio,{status:200,headers:{...headers,'Content-Type':'application/octet-stream','Cache-Control':'no-store','X-HomeBase-Voice':'ai','X-HomeBase-Audio-Type':result.contentType||'audio/mpeg'}});
    }
+   if(payload.operation==='surge-read'){if(!surgeReader)return response({error:'Screenshot reading is not set up.',code:'ai_not_configured'},503);return response(await metered(()=>surgeReader({image:payload.image,market:payload.market,hint:payload.hint})));}
    if(payload.operation==='translate'){if(!translateLanguage)return response({translated:false,provider:'not_configured'});return response(await metered(()=>translateLanguage(payload.text,payload.locale)));}
    if(payload.operation==='agent'||payload.operation==='agent-result'||payload.operation==='chat'){if(agent){try{return response(await metered(()=>agent({webSearches:usage?usage.web_searches:undefined,userId:user.id,utterance:typeof payload.utterance==='string'?payload.utterance:'',context:payload.context||{},conversationId:String(payload.conversationId||'default').slice(0,120),capabilities:payload.capabilities||[],actionResults:payload.actionResults||[],channel:payload.channel==='chat'?'chat':'voice',attachments:payload.attachments||[]})));}catch(e){return failure(e,payload.operation);}}const language=parseLanguage?await metered(()=>parseLanguage(payload.utterance,payload.locale,payload.context)):{command:engine.parseCommand(payload.utterance),provider:'not_configured',execution:'advisory'};return response(language);}
    const stored=await loadState(user.id),trips=await loadTrips(user.id);

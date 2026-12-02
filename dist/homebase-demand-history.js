@@ -371,6 +371,36 @@
     try{localStorage.setItem('homeBaseDemandBenchmarks',JSON.stringify(keep));}catch{}
     return true;
   }
+  // Surge readings the driver added from their own screenshots (Uber maps, Empower
+  // alerts). They merge in: the same app, minute and place is one reading; nothing
+  // already stored is replaced. They feed the day-and-hour pattern at once.
+  function readingKey(row,item){return row.record_type+'|'+Math.floor(Date.parse(row.captured_at)/60000)+'|'+String(item.area||'').toLowerCase();}
+  function addDriverReadings(rows,now=Date.now()){
+    const seen=new Set();for(const row of screenshotBenchmarks)if(row.driver_reading)for(const item of row.area_observations||[])seen.add(readingKey(row,item));
+    let added=0,duplicates=0;
+    for(const row of Array.isArray(rows)?rows:[]){
+      if(!row||!['uber_reference','empower_reference'].includes(row.record_type)||!Number.isFinite(Date.parse(row.captured_at))||Date.parse(row.captured_at)>now+5*60000)continue;
+      const items=(row.area_observations||[]).filter(item=>{const k=readingKey(row,item);if(seen.has(k)){duplicates++;return false;}seen.add(k);return Number.isFinite(item.lat)&&Number.isFinite(item.lon);});
+      if(!items.length||screenshotBenchmarks.some(r=>r.id===row.id))continue;
+      screenshotBenchmarks.push({...row,driver_reading:true,area_observations:items});added+=items.length;
+    }
+    if(added)try{localStorage.setItem('homeBaseDemandBenchmarks',JSON.stringify(screenshotBenchmarks.filter(r=>now-Date.parse(r.captured_at||r.observed_at)<=120*86400000).slice(-2500)));}catch{}
+    return{added,duplicates};
+  }
+  // Live layer: the driver's own readings from the last hour, fading as they age,
+  // drawn like confirmed pay. Surges vanish fast, so nothing older than an hour shows live.
+  const LIVE_MINUTES=60;
+  function liveSources(when){
+    const t=+new Date(when),out=[];if(!Number.isFinite(t))return out;
+    for(const row of screenshotBenchmarks){if(!row.driver_reading)continue;
+      const platform=row.record_type==='empower_reference'?'empower':'uber';if(platformView!=='both'&&platformView!==platform)continue;
+      const at=Date.parse(row.captured_at),age=(t-at)/60000;if(!(age>=0&&age<=LIVE_MINUTES))continue;
+      const fade=1-age/LIVE_MINUTES,end=new Date(at+LIVE_MINUTES*60000).toISOString(),app=platform==='uber'?'Uber':'Empower';
+      for(const item of row.area_observations||[])if(Number.isFinite(item.lat)&&Number.isFinite(item.lon)&&item.shown_usd>0)
+        out.push({name:app+' '+item.area+' +$'+item.shown_usd+' · '+Math.round(age)+' min ago',lat:item.lat,lon:item.lon,cat:'neighborhood',tags:{confirmedBoost:true,liveReading:true,boostUsdPerHour:+(item.shown_usd*fade).toFixed(2),boostStart:row.captured_at,boostEnd:end,boostRadiusKm:Number(item.radiusKm)||1.6}});
+    }
+    return out;
+  }
   // Match a surge record to events near its areas and inside the event's arrival-to-let-out window.
   const EVENT_NOISE=/tabling|study|\bpal\b|session|advising|exhibition|drop-?in|office hours|workshop|clinic|colloquium|support space|yoga|bible|career|webinar|meeting|orientation|wellness|wellbeing|well-being|lab days|season pass|gift card|parking|less stress|taste of|movie|town hall|conversations in|lecture|panel|forum|rehearsal|maker fest|symposium|discussion|firm day|vaccine|creating justice/i;
   const CAMPUS_ROOM=/university union|dining hall|student center|recital hall|gallery|library|science complex|psychology|liberal arts|7800 york|chapel|commons|graves school|engineering building|health professions|stephens hall|holmes hall|studio theatre/i;
@@ -560,5 +590,5 @@
       out.push({name:w.name,lat:w.lat,lon:w.lon,cat:'event',tags:{holidayEvent:true,holiday:w.holiday,holidayStrength:+(w.weight*profile).toFixed(3),holidayRadiusKm:w.km,holidayStart:new Date(w.start).toISOString(),holidayEnd:new Date(w.end).toISOString(),note:w.note}});}
     return out;
   }
-  return{matchEvents,boostSources,holidaySources,holidayCalendar,boostOffers,linkEvents,observationRows:()=>screenshotBenchmarks.slice(),compare,eventPhase,context,html,adjustWeight,recurrenceFor,recurrenceAt,forecastFor,forecastAt,patternSources,recordObservation,rememberSignal,setPlatformView,platformView:()=>platformView};
+  return{matchEvents,boostSources,holidaySources,holidayCalendar,boostOffers,linkEvents,observationRows:()=>screenshotBenchmarks.slice(),compare,eventPhase,context,html,adjustWeight,recurrenceFor,recurrenceAt,forecastFor,forecastAt,patternSources,recordObservation,rememberSignal,setPlatformView,platformView:()=>platformView,addDriverReadings,liveSources};
 });
