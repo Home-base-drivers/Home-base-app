@@ -413,6 +413,20 @@ export function createHomeBaseBackend(client, options = {}) {
       for(let i=0;i<rows.length;i+=500){const batch=result(await client.rpc('ingest_dispatch_trips',{p_records:rows.slice(i,i+500)}));totals.added+=batch.added;totals.duplicates+=batch.duplicates;totals.updated+=batch.updated||0;}
       return totals;
     },
+    // Surge readings from the driver's own screenshots. They only merge in: the same
+    // app, minute and place is one reading, and nothing saved earlier is overwritten.
+    async saveSurgeObservations(rows) {
+      await user();
+      if (!Array.isArray(rows) || rows.some(r=>!['uber','empower'].includes(r?.platform))) throw Error('Only Uber and Empower surge readings can be saved.');
+      const totals={added:0,duplicates:0};
+      for(let i=0;i<rows.length;i+=200){const batch=result(await client.rpc('add_surge_observations',{p_rows:rows.slice(i,i+200)}));totals.added+=batch.added;totals.duplicates+=batch.duplicates;}
+      return totals;
+    },
+    async listSurgeObservations() {
+      const me=await user(),rows=[];
+      for(let offset=0;;offset+=1000){const page=result(await client.from('surge_observations').select('platform,captured_at,area,lat,lon,shown_usd,kind,market').eq('user_id',me.id).order('captured_at').range(offset,offset+999));rows.push(...page);if(page.length<1000)break;}
+      return rows;
+    },
     async listDispatchTrips() {
       const me=await user(),rows=[];
       for(let offset=0;;offset+=500){const page=result(await client.from('trip_rows').select('record_id,normalized').eq('user_id',me.id).not('record_id','is',null).order('id').range(offset,offset+499));rows.push(...page.map(r=>({...r.normalized,record_id:r.record_id})));if(page.length<500)break;}

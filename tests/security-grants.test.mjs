@@ -14,7 +14,8 @@ const rollback = () => readFile(new URL('../supabase/rollbacks/20261116000000_le
 const live = JSON.parse(await readFile(new URL('./fixtures/live-grants-2026-11-15.json', import.meta.url), 'utf8')).grants;
 const alice = '10000000-0000-4000-8000-000000000001', bob = '10000000-0000-4000-8000-000000000002';
 
-async function database({ harden = true } = {}) {
+// The live snapshot is from 2026-11-15; later migrations are checked on their own below.
+async function database({ harden = true, asOfLive = false } = {}) {
   const db = new PGlite({ extensions: { pgcrypto } });
   await db.exec(`
     create role anon; create role authenticated; create role service_role bypassrls;
@@ -24,7 +25,7 @@ async function database({ harden = true } = {}) {
     grant usage on schema auth to anon, authenticated, service_role;
     grant execute on function auth.uid() to anon, authenticated, service_role;
     alter default privileges in schema public grant all on tables to anon, authenticated, service_role;`);
-  for (const f of (await readdir(dir)).filter(f => f.endsWith('.sql') && (harden || f !== HARDENING)).sort()) await db.exec(await readFile(new URL(f, dir), 'utf8'));
+  for (const f of (await readdir(dir)).filter(f => f.endsWith('.sql') && (harden || f !== HARDENING) && (!asOfLive || f <= HARDENING)).sort()) await db.exec(await readFile(new URL(f, dir), 'utf8'));
   await db.query('insert into auth.users(id) values ($1),($2)', [alice, bob]);
   return db;
 }
@@ -38,7 +39,7 @@ async function as(db, role, user, fn) {
 }
 
 test('before the fix, the repository replays exactly the grants the live project has', async () => {
-  const db = await database({ harden: false });
+  const db = await database({ harden: false, asOfLive: true });
   assert.deepEqual(await grants(db), live);
   await db.close();
 });
@@ -112,7 +113,7 @@ test('everyday driver writes still work after the fix', async () => {
 });
 
 test('the rollback restores the live grants exactly, and the fix can be applied again', async () => {
-  const db = await database();
+  const db = await database({ asOfLive: true });
   const hardened = await grants(db);
   await db.exec(await rollback());
   assert.deepEqual(await grants(db), live);
@@ -132,4 +133,21 @@ test('the dispatch server writes AI memory and turns with the service role, for 
   const handler = await readFile(new URL('../supabase/functions/dispatch/handler.mjs', import.meta.url), 'utf8');
   assert.match(handler, /user=await authenticate\(token\)/);
   assert.match(handler, /userId:user\.id/, 'the agent works for the signed-in driver, never an id from the request body');
+});
+
+test('surge readings: drivers add and see only their own; the same app, minute and place is one reading', async () => {
+  const db = await database();
+  const row = { platform: 'uber', captured_at: '2026-12-02T17:17:00-05:00', area: 'Towson', lat: 39.4, lon: -76.6, shown_usd: 11, kind: 'per_trip', market: 'Baltimore metro' };
+  const add = rows => db.query('select public.add_surge_observations($1::jsonb) r', [JSON.stringify(rows)]).then(x => x.rows[0].r);
+  assert.deepEqual(await as(db, 'authenticated', alice, () => add([row, { ...row, area: 'Cockeysville', shown_usd: 10 }])), { added: 2, duplicates: 0 });
+  // Re-uploading the same screenshot merges in without overwriting the first reading.
+  assert.deepEqual(await as(db, 'authenticated', alice, () => add([{ ...row, shown_usd: 99 }])), { added: 0, duplicates: 1 });
+  const mine = await as(db, 'authenticated', alice, () => db.query('select area, shown_usd::float usd from public.surge_observations order by area'));
+  assert.deepEqual(mine.rows, [{ area: 'Cockeysville', usd: 10 }, { area: 'Towson', usd: 11 }]);
+  const theirs = await as(db, 'authenticated', bob, () => db.query('select count(*)::int n from public.surge_observations'));
+  assert.equal(theirs.rows[0].n, 0);
+  await assert.rejects(as(db, 'anon', null, () => add([row])));
+  await assert.rejects(as(db, 'authenticated', bob, () => db.query("insert into public.surge_observations(user_id,platform,captured_at,area,shown_usd) values ($1,'uber',now(),'X',5)", [alice])));
+  await assert.rejects(as(db, 'authenticated', alice, () => add([{ ...row, shown_usd: 500 }])));
+  await db.close();
 });

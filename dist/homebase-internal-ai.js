@@ -539,5 +539,5 @@
   let tries=0;const wait=setInterval(()=>{if(window.HomeBaseAccounts?.backend||++tries>40){clearInterval(wait);refreshEntitlement();}},500);
   window.addEventListener('homebase-calendar-identity',()=>setTimeout(refreshEntitlement,300));
  }
- return{VERSION:'builtin-2',noteUsage,driverProfile,notePlanStatus,serverPlan,gptVoice,planStatus,refreshEntitlement,combineParsed,_prepare:typeof document!=='undefined'?prepareImage:null,answer,ask,intentOf,periodFrom,summarize,overheadMinutes,parseScreenshotText,toRecords,tripsCsv,zonedIso,dayKey,readImage,readScreenshots,review,saveParsed,summaryOf,mountEarnings,downloadCsv,plan,setPlan};
+ return{VERSION:'builtin-2',noteUsage,driverProfile,notePlanStatus,serverPlan,gptVoice,planStatus,refreshEntitlement,combineParsed,_prepare:typeof document!=='undefined'?prepareImage:null,_readText:typeof document!=='undefined'?readImage:null,answer,ask,intentOf,periodFrom,summarize,overheadMinutes,parseScreenshotText,toRecords,tripsCsv,zonedIso,dayKey,readImage,readScreenshots,review,saveParsed,summaryOf,mountEarnings,downloadCsv,plan,setPlan};
 });

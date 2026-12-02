@@ -519,6 +519,8 @@
         // Coordinate patterns render even where no mapped place sits under them.
         if(historyApi?.patternSources)history.push(...historyApi.patternSources(this._when));
         if(historyApi?.boostSources)history.push(...historyApi.boostSources(this._when));
+        // The driver's own surge screenshots from the last hour (live layer).
+        if(historyApi?.liveSources)history.push(...historyApi.liveSources(this._when));
         if(historyApi?.holidaySources)history.push(...historyApi.holidaySources(this._when));
         const sources = [...sourceData,...history].map((source, index) => {
           // Label/county anchors exist only to name areas. Neighborhood
