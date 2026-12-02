@@ -1187,3 +1187,9 @@
 .hb-plan ul{margin:0;padding-left:18px;color:#c3d5e0;font-size:.78rem;line-height:1.4}.hb-plan em{font-style:normal;font-weight:800;color:#3ac9ff;font-size:.78rem}
 .hb-plan button,.hb-plan-actions button{min-height:44px;border-radius:12px;border:1px solid #41738e;background:#071c2c;color:#bceaff;font-weight:800}.hb-plan button.primary-action{background:#0f8fd0;color:#fff;border-color:#0f8fd0}.hb-plan button:disabled{opacity:.55}
 .hb-plan-actions{display:flex;gap:8px;flex-wrap:wrap}.hb-plan-actions button{flex:1}
+.hb-surge-app-list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.hb-surge-app-list>button{font-family:inherit;min-height:52px;padding:8px;border:1px solid rgba(76,163,215,.28);border-radius:10px;background:rgba(4,17,28,.72);color:#e8f5fb;text-align:left;cursor:pointer}
+.hb-surge-app-list>button b{display:block;font-size:.76rem;line-height:1.2}
+.hb-surge-app-list>button small{display:block;margin-top:3px;color:#8fa4b3;font-size:.58rem;line-height:1.2}
+.hb-surge-app-list>button.active{border-color:#249bff;background:rgba(36,155,255,.16)}
+.hb-surge-app-list>button.active b{color:#dff3ff}

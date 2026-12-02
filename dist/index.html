@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Home Base">
-  <meta name="homebase-build" content="v312">
+  <meta name="homebase-build" content="v313">
   <meta name="description" content="Home Base connects local driver platforms, earnings forecasts, events and a GPS-based 12-hour route in one app.">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icon-192.png">
@@ -225,7 +225,7 @@
 <link rel="stylesheet" href="homebase-earnings.css?v=110">
 <link rel="stylesheet" href="homebase-growth.css?v=113">
 <script src="homebase-earnings.js?v=117"></script>
-<script src="homebase-demand-history.js?v=152"></script>
+<script src="homebase-demand-history.js?v=153"></script>
 <script src="homebase-route-policy.js?v=17"></script>
 <script src="homebase-public-data.js?v=7"></script>
 <script src="homebase-sports.js?v=4"></script>
@@ -235,7 +235,7 @@
 <script src="homebase-config.js?v=111"></script>
 <script src="homebase-backend.js?v=134"></script>
 <script src="homebase-growth.js?v=134"></script>
-<link rel="stylesheet" href="homebase-copilot.css?v=54">
+<link rel="stylesheet" href="homebase-copilot.css?v=55">
 <script src="homebase-dispatch.js?v=2"></script>
 <script src="homebase-languages.js?v=2"></script>
 <script src="homebase-voice.js?v=4"></script>
@@ -243,7 +243,7 @@
 <script src="homebase-weekly-report.js?v=1"></script>
 <script src="homebase-plans.js?v=6"></script>
 <script src="homebase-agent-client.js?v=11"></script>
-<script src="homebase-copilot.js?v=55"></script>
+<script src="homebase-copilot.js?v=56"></script>
 <script src="homebase-live-assistant.js?v=10"></script>
 <script src="homebase-chat.js?v=10"></script>
 <script>
@@ -777,7 +777,7 @@ function updatePaletteButton(){const name=heatPaletteNames[heatPaletteIndex];$('
 function setHeatPalette(name){const index=heatPaletteNames.indexOf(name);if(index<0)return HomeBaseHeat.getPalette();heatPaletteIndex=index;const active=HomeBaseHeat.setPalette(name);try{localStorage.setItem('homeBaseHeatPalette',active)}catch{}updatePaletteButton();renderDemandGrid(activeDemandSources,0,selectedForecastTime);return active}
 function setHeatCustomColors(colors){const saved=HomeBaseHeat.setCustomColors(colors);if(!saved)return null;try{localStorage.setItem('homeBaseHeatCustomColors',JSON.stringify(saved))}catch{}setHeatPalette('custom');return saved}
 updatePaletteButton();
-window.HomeBaseHeatControls={setPalette:setHeatPalette,setCustomColors:setHeatCustomColors,getCustomColors:()=>HomeBaseHeat.getCustomColors(),getPalette:()=>HomeBaseHeat.getPalette(),isVisible:()=>!app.classList.contains('heat-hidden'),toggleVisible:()=>{$('#heatToggle').click();return !app.classList.contains('heat-hidden')}};
+window.HomeBaseHeatControls={setPalette:setHeatPalette,setCustomColors:setHeatCustomColors,getCustomColors:()=>HomeBaseHeat.getCustomColors(),getPalette:()=>HomeBaseHeat.getPalette(),isVisible:()=>!app.classList.contains('heat-hidden'),toggleVisible:()=>{$('#heatToggle').click();return !app.classList.contains('heat-hidden')},getSurgeApps:()=>window.HomeBaseDemandHistory?.platformView?.()||'both',setSurgeApps:view=>{const active=window.HomeBaseDemandHistory?.setPlatformView?.(view)||'both';renderDemandGrid(activeDemandSources,0,selectedForecastTime);return active}};
 $('#logSurgeBtn')?.addEventListener('click',logSurgeHere);
 $('#paletteToggle').addEventListener('click',()=>setHeatPalette(heatPaletteNames[(heatPaletteIndex+1)%heatPaletteNames.length]));
 $('#legendToggle').addEventListener('click',()=>{const legend=$('#legend'),collapsed=!legend.classList.contains('collapsed');legend.classList.toggle('collapsed',collapsed);$('#legendToggle').textContent=collapsed?'KEY':'KEY ×';$('#legendToggle').setAttribute('aria-expanded',String(!collapsed))});
@@ -1324,7 +1324,7 @@ function buildRoute(venues,lat,lon,market,publicHeatSources=venues){
   const placeCount=shiftPlan.filter(p=>p.stop&&!p.stay).length;
   show(['🧭',`Start at ${stops[0].name}`,globalThis.HB_DEV?`Your 12-hour route chains one stop per hour, each chosen from where the previous stop leaves you. Numbered pins mark the route; tap one (or an hour) for that hour's alternatives. Dated events and live signals come first; strong surge patterns and published schedules fill the rest, and hours with no evidence stay empty.`:`${placeCount} stop${placeCount===1?'':'s'}, each backed by an event, a schedule or repeated surges. Tap a numbered pin or an hour to see that stop and other options.`,`NEXT STOP · ${marketTime(stops[0].when)} · Open in Google Maps`]);
 }
-async function refreshLocation(){const btn=$('#refreshBtn');btn.classList.add('refreshing');$('#updated').textContent='Building local 12-hour route…';if(!navigator.geolocation){locationError('GPS is not supported on this device');return}navigator.geolocation.getCurrentPosition(async pos=>{currentLocation=[pos.coords.latitude,pos.coords.longitude];window.HomeBaseCopilot?.observePosition(pos);const accuracy=Math.round(pos.coords.accuracy),[lat,lon]=currentLocation,locale=await detectMarket(lat,lon),market=locale.name;configurePlatforms(locale);liveMap.flyTo([lat,lon],13,{duration:1.2});if(gpsMarker)liveMap.removeLayer(gpsMarker);if(gpsCircle)liveMap.removeLayer(gpsCircle);gpsMarker=L.circleMarker([lat,lon],{radius:9,color:'#fff',weight:4,fillColor:'#2563eb',fillOpacity:1}).addTo(liveMap).bindTooltip('You are here',{permanent:true,direction:'top'});gpsCircle=L.circle([lat,lon],{radius:Math.min(accuracy,1000),color:'#38bdf8',weight:1,fillOpacity:.1}).addTo(liveMap);$('#updated').textContent=`${market} · Finding current hotspots…`;loadWeather(lat,lon);loadHighways(lat,lon);let venues,publicHeatSources=[],forecastOnly=false;try{publicHeatSources=await loadVenues(lat,lon);venues=publicHeatSources;if(venues.length<6){venues=[...publicHeatSources,...fallbackVenues(lat,lon,market)];forecastOnly=true}}catch(e){venues=fallbackVenues(lat,lon,market);publicHeatSources=[];forecastOnly=true}buildRoute(venues,lat,lon,market,publicHeatSources);$('#updated').textContent=`${market} · ${forecastOnly?'Forecast route':'Live venue route'} refreshed`;if(forecastOnly)$('.route-source').textContent='GPS + current time + weather · forecast fallback';else $('.route-source').textContent='GPS + current time + weather + public venue data';btn.classList.remove('refreshing')},err=>locationError(err.code===1?'Location access was denied. Enable Location Services for this site, then refresh.':'Could not get a GPS fix. Move near a window and try again.'),{enableHighAccuracy:true,timeout:12000,maximumAge:60000})}
+async function refreshLocation(){const btn=$('#refreshBtn');btn.classList.add('refreshing');$('#updated').textContent='Building local 12-hour route…';if(!navigator.geolocation){locationError('GPS is not supported on this device');return}navigator.geolocation.getCurrentPosition(async pos=>{currentLocation=[pos.coords.latitude,pos.coords.longitude];window.HomeBaseCopilot?.observePosition(pos);const accuracy=Math.round(pos.coords.accuracy),[lat,lon]=currentLocation,locale=await detectMarket(lat,lon),market=locale.name;configurePlatforms(locale);if(Date.now()-mapTouchedAt>=20*60000)liveMap.flyTo([lat,lon],13,{duration:1.2});if(gpsMarker)liveMap.removeLayer(gpsMarker);if(gpsCircle)liveMap.removeLayer(gpsCircle);gpsMarker=L.circleMarker([lat,lon],{radius:9,color:'#fff',weight:4,fillColor:'#2563eb',fillOpacity:1}).addTo(liveMap).bindTooltip('You are here',{permanent:true,direction:'top'});gpsCircle=L.circle([lat,lon],{radius:Math.min(accuracy,1000),color:'#38bdf8',weight:1,fillOpacity:.1}).addTo(liveMap);$('#updated').textContent=`${market} · Finding current hotspots…`;loadWeather(lat,lon);loadHighways(lat,lon);let venues,publicHeatSources=[],forecastOnly=false;try{publicHeatSources=await loadVenues(lat,lon);venues=publicHeatSources;if(venues.length<6){venues=[...publicHeatSources,...fallbackVenues(lat,lon,market)];forecastOnly=true}}catch(e){venues=fallbackVenues(lat,lon,market);publicHeatSources=[];forecastOnly=true}buildRoute(venues,lat,lon,market,publicHeatSources);$('#updated').textContent=`${market} · ${forecastOnly?'Forecast route':'Live venue route'} refreshed`;if(forecastOnly)$('.route-source').textContent='GPS + current time + weather · forecast fallback';else $('.route-source').textContent='GPS + current time + weather + public venue data';btn.classList.remove('refreshing')},err=>locationError(err.code===1?'Location access was denied. Enable Location Services for this site, then refresh.':'Could not get a GPS fix. Move near a window and try again.'),{enableHighAccuracy:true,timeout:12000,maximumAge:60000})}
 function refreshLocationFastLegacy(){/* Retained only for migration history. The unified refresh path below is authoritative. */}
 function refreshLocationFast(){
   if(gpsRequestInFlight)return;const locationRequest=++locationRequestId;locationMode='current';marketTimeZone=null;gpsRequestInFlight=true;renderEvents(null);
@@ -1437,7 +1437,7 @@ function recheckDemandSources(){if(document.visibilityState!=='visible')return;s
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')recheckDemandSources()});window.addEventListener('pageshow',e=>{if(e.persisted)recheckDemandSources()});window.addEventListener('online',recheckDemandSources);
 window.addEventListener('homebase-calendar-identity',()=>{schoolSearchAt=0;schoolSearchKey='';schoolEventRows=[];if(currentLocation)refreshSchoolEvents(...currentLocation);});
 window.addEventListener('load',()=>{schoolSearchAt=0;if(currentLocation)refreshSchoolEvents(...currentLocation);},{once:true});
-if('serviceWorker' in navigator)window.addEventListener('load',()=>{const replacingWorker=!!navigator.serviceWorker.controller;navigator.serviceWorker.register('sw.js?v=312',{updateViaCache:'none'}).then(r=>{r.update();navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!replacingWorker)return;if(!sessionStorage.getItem('hb-release-reload-v312')){sessionStorage.setItem('hb-release-reload-v312','1');location.reload()}})}).catch(()=>{const node=document.getElementById('updated');if(node)node.textContent='App loaded · offline cache unavailable in this browser';})});
+if('serviceWorker' in navigator)window.addEventListener('load',()=>{const replacingWorker=!!navigator.serviceWorker.controller;navigator.serviceWorker.register('sw.js?v=313',{updateViaCache:'none'}).then(r=>{r.update();navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!replacingWorker)return;if(!sessionStorage.getItem('hb-release-reload-v313')){sessionStorage.setItem('hb-release-reload-v313','1');location.reload()}})}).catch(()=>{const node=document.getElementById('updated');if(node)node.textContent='App loaded · offline cache unavailable in this browser';})});
 </script>
 <script src="homebase-live.js?v=39"></script>
 </body>
