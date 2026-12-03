@@ -51,7 +51,7 @@ if(state.aiUnderstanding===undefined)state.aiUnderstanding=true;
  if(window.ResizeObserver){const observer=new ResizeObserver(queueLayout);observer.observe(card);document.querySelectorAll('.bottom-sheet,.home-nav,#showMapTabs,#showPlannerView').forEach(el=>observer.observe(el));}
  queueLayout();
  const q=s=>card.querySelector(s);
- async function say(message,{address=false}={}){
+ async function say(message,{address=false,answer=false}={}){
   const prefs=getVoicePrefs(),language=HomeBaseLanguages.get(prefs.locale);
   cancelSpeech();const reply=replySequence;
   if(recognition&&listening){recognition.stop();listening=false;}
@@ -65,6 +65,8 @@ if(state.aiUnderstanding===undefined)state.aiUnderstanding=true;
   const fallback=text===null;if(fallback){text=String(message);outputLocale='en-US';}
   const displayed=fallback?language.englishFallback+' '+text:text;
   window.HomeBaseShell?.logChat?.('assistant',displayed);q('#copilotAction').textContent=displayed;q('#copilotAction').dir='auto';
+  // An AI answer stays on the voice screen until the next question, so it can be read even if it is not heard.
+  if(answer)window.HomeBaseShell?.setVoiceStatus?.(displayed,true);
   if(!voiceEnabled||Date.now()<quietUntil){speechBusy=false;return;}
   if(fallback)window.HomeBaseShell?.setVoiceStatus?.(displayed,true);
   const sequence=++speechSequence;
@@ -76,7 +78,7 @@ if(state.aiUnderstanding===undefined)state.aiUnderstanding=true;
    try{
     const audio=await withTimeout(HomeBaseAccounts.backend.evaluateDispatch({operation:'voice',text,locale:outputLocale,voice:prefs.aiVoice||((prefs.voiceStyle||'all')==='masculine'?'cedar':(prefs.voiceStyle||'all')==='feminine'?'marin':'cedar'),style:prefs.voiceStyle||'all'}),AI_VOICE_TIMEOUT_MS,'ai_voice_timeout');
     if(sequence!==speechSequence)return;
-    const playable=normalizeVoiceBlob(audio);if(playable){window.HomeBaseShell?.setVoiceStatus?.('Home Base AI · '+displayed);await playAiAudio(playable,sequence,finish);return;}
+    const playable=normalizeVoiceBlob(audio);if(playable){window.HomeBaseShell?.setVoiceStatus?.('Home Base AI · '+displayed,answer);await playAiAudio(playable,sequence,finish);return;}
    }catch{stopAiAudio();if(sequence!==speechSequence)return;}
   }
   if(!('speechSynthesis' in window)){speechBusy=false;window.HomeBaseShell?.setVoiceStatus?.('AI voice unavailable. Sign in to use Home Base AI voice.',true);return;}
@@ -84,9 +86,9 @@ if(state.aiUnderstanding===undefined)state.aiUnderstanding=true;
   if(!selected){speechBusy=false;window.HomeBaseShell?.setVoiceStatus?.(language.noVoice+' '+displayed,true);if(conversationActive)setTimeout(()=>listen({resume:true}),260);return;}
   q('#copilotStatus').textContent='Device voice fallback · advisory';
   const dispatch=HomeBaseVoice.delivery(text,{driverName:state.driverName||readProfile().name,address:HomeBaseVoice.languageOf(outputLocale)==='en'&&(address||!radioAddressed)});radioAddressed=true;
-  const utterance=new SpeechSynthesisUtterance(dispatch.text);utterance.rate=dispatch.rate;utterance.pitch=dispatch.pitch;utterance.volume=dispatch.volume;utterance.lang=selected.lang||outputLocale;utterance.voice=selected;
-  utterance.onend=finish;utterance.onerror=()=>{if(sequence!==speechSequence)return;speechBusy=false;q('#copilotStatus').textContent='Audio unavailable · check phone sound and try Preview AI voice';};
-  try{speechSynthesis.resume?.();speechSynthesis.speak(utterance);window.HomeBaseShell?.setVoiceStatus?.('Device voice fallback · '+displayed)}catch{speechBusy=false;window.HomeBaseShell?.setVoiceStatus?.('Audio could not start. Check phone volume and try again.',true)}
+  const failed=()=>{if(sequence!==speechSequence)return;speechBusy=false;q('#copilotStatus').textContent='Audio unavailable · check phone sound and try Preview AI voice';window.HomeBaseShell?.setVoiceStatus?.('Couldn\'t play this out loud. Check your phone volume. · '+displayed,true);if(conversationActive&&getVoicePrefs().conversation!==false)setTimeout(()=>listen({resume:true}),260);};
+  speakPieces(speechChunks(dispatch.text),{rate:dispatch.rate,pitch:dispatch.pitch,volume:dispatch.volume,lang:selected.lang||outputLocale,voice:selected},sequence,finish,failed);
+  window.HomeBaseShell?.setVoiceStatus?.(answer?displayed:'Device voice fallback · '+displayed,answer);
  }
  async function previewAiVoice(){
   const prefs=getVoicePrefs(),sample=HomeBaseLanguages.get(prefs.language).preview;unlockAiAudio();unlockSpeech();cancelSpeech();const sequence=++speechSequence;speechBusy=true;window.HomeBaseShell?.setVoiceStatus?.('Generating AI voice preview…',true);
@@ -95,6 +97,24 @@ if(state.aiUnderstanding===undefined)state.aiUnderstanding=true;
    const selected=HomeBaseVoice.selectVoice(speechSynthesis.getVoices(),prefs.voiceURI||'',prefs.locale,prefs.voiceStyle||'all');if(!selected){speechBusy=false;window.HomeBaseShell?.setVoiceStatus?.('No compatible phone voice is installed for this language. Home Base AI voice backend still needs to be connected.',true);return false}
    const utterance=new SpeechSynthesisUtterance(sample);utterance.lang=selected.lang||prefs.locale;utterance.voice=selected;utterance.rate=.94;utterance.pitch=.92;utterance.onend=()=>{if(sequence===speechSequence)speechBusy=false};utterance.onerror=()=>{speechBusy=false;window.HomeBaseShell?.setVoiceStatus?.('Phone voice preview could not play. Check sound volume and try again.',true)};try{speechSynthesis.resume?.();speechSynthesis.speak(utterance);window.HomeBaseShell?.setVoiceStatus?.('Phone voice preview · AI voice backend not connected yet.',true);return true}catch{speechBusy=false;return false}
   }
+ }
+ // iPhone's built-in voice can stay silent on one long utterance after the microphone
+ // was in use. Speak sentence-sized pieces and, if nothing starts, try once more, then
+ // say so on screen instead of going quiet.
+ function speechChunks(text,max=220){
+  const sentences=String(text||'').replace(/\s+/g,' ').trim().match(/[^.!?]+(?:[.!?]+|$)/g)||[];const out=[];let cur='';
+  for(const raw of sentences){const sentence=raw.trim();if(!sentence)continue;if(sentence.length>max){if(cur){out.push(cur);cur='';}for(let i=0;i<sentence.length;i+=max)out.push(sentence.slice(i,i+max).trim());continue;}if(cur&&(cur+' '+sentence).length>max){out.push(cur);cur=sentence;}else cur=cur?cur+' '+sentence:sentence;}
+  if(cur)out.push(cur);return out.filter(Boolean);
+ }
+ function speakPieces(parts,voice,sequence,finish,failed,wait=3000){
+  let tries=0;
+  const attempt=()=>{
+   let i=0,started=false;tries++;
+   const next=()=>{if(sequence!==speechSequence)return;if(i>=parts.length){finish();return;}const u=new SpeechSynthesisUtterance(parts[i++]);u.rate=voice.rate;u.pitch=voice.pitch;u.volume=voice.volume;u.lang=voice.lang;u.voice=voice.voice;u.onstart=()=>{started=true};u.onend=next;u.onerror=e=>{if(sequence!==speechSequence||e?.error==='interrupted'||e?.error==='canceled')return;started=true;failed();};speechSynthesis.speak(u);};
+   try{speechSynthesis.cancel?.();speechSynthesis.resume?.();next();}catch{failed();return;}
+   setTimeout(()=>{if(sequence!==speechSequence||started||speechSynthesis.speaking)return;if(tries<2){attempt();return;}try{speechSynthesis.cancel?.()}catch{}failed();},wait);
+  };
+  attempt();
  }
  function save(){const {location,destination,...settings}=state;write('homeBaseDispatchState',settings);}
  function setMode(mode){if(!D.MODES.includes(mode))return;state.mode=mode;q('#copilotMode').value=mode;save();update(true);say('Copy. Switching to '+mode.toLowerCase()+'.');}
@@ -141,7 +161,7 @@ if(state.aiUnderstanding===undefined)state.aiUnderstanding=true;
  if(wake&&window.HomeBaseLiveAssistant?.startLive&&window.HomeBaseInternalAI?.gptVoice?.()===true){const question=(wake[3]||'').trim();window.HomeBaseLiveAssistant.startLive({question});return;}
  const spoken=t=>String(t).replace(/^\s*[-*•]\s+/gm,'').replace(/\*\*/g,'').replace(/\n+/g,' ');
  if(raw&&!parsed&&builtin){const cmd=HomeBaseLanguages.parseCommand(raw,prefs.locale)||(prefs.language==='en'?D.parseCommand(raw):null);if(!cmd||cmd.type==='unknown'){const r=window.HomeBaseInternalAI.ask(raw);if(r.handled)return say(spoken(r.answer));}}
- if(raw&&!parsed&&!builtin&&state.aiUnderstanding&&window.HomeBaseAgentBridge){cancelSpeech();const pendingReply=replySequence;speechBusy=true;q('#copilotStatus').textContent='Home Base AI · thinking…';window.HomeBaseShell?.setVoiceStatus?.('Home Base AI · thinking…',true);let timedOut=false;const request=window.HomeBaseAgentBridge(raw,{...prefs,channel:'voice'});withTimeout(request,AI_ANSWER_TIMEOUT_MS,'ai_timeout').catch(error=>{if(error?.code==='ai_timeout'){timedOut=true;request.then(late=>{const text=String(late||'').trim();if(text)window.HomeBaseShell?.logChat?.('assistant',text)}).catch(()=>{})}throw error}).then(answer=>{if(pendingReply!==replySequence){window.HomeBaseShell?.logChat?.('assistant',answer);return;}speechBusy=false;say(answer);}).catch(error=>{if(pendingReply!==replySequence)return;speechBusy=false;if(timedOut)window.HomeBaseShell?.setVoiceStatus?.('Home Base AI took too long to answer. Its answer will appear in the chat if it arrives.',true);aiFailure=window.HomeBaseAgentClient?.describeError?.(error)||'Home Base AI could not answer.';const r=window.HomeBaseInternalAI?.ask?.(raw);if(r?.handled){const reason=aiFailure;aiFailure='';window.HomeBaseShell?.setVoiceStatus?.(reason,true);return say(spoken(r.answer));}return command(raw,{type:'model_fallback'});});return;}
+ if(raw&&!parsed&&!builtin&&state.aiUnderstanding&&window.HomeBaseAgentBridge){cancelSpeech();const pendingReply=replySequence;speechBusy=true;q('#copilotStatus').textContent='Home Base AI · thinking…';window.HomeBaseShell?.setVoiceStatus?.('Home Base AI · thinking…',true);let timedOut=false;const request=window.HomeBaseAgentBridge(raw,{...prefs,channel:'voice'});withTimeout(request,AI_ANSWER_TIMEOUT_MS,'ai_timeout').catch(error=>{if(error?.code==='ai_timeout'){timedOut=true;request.then(late=>{const text=String(late||'').trim();if(text)window.HomeBaseShell?.logChat?.('assistant',text)}).catch(()=>{})}throw error}).then(answer=>{if(pendingReply!==replySequence){window.HomeBaseShell?.logChat?.('assistant',answer);window.HomeBaseShell?.setVoiceStatus?.(answer,true);return;}speechBusy=false;say(answer,{answer:true});}).catch(error=>{if(pendingReply!==replySequence)return;speechBusy=false;if(timedOut)window.HomeBaseShell?.setVoiceStatus?.('Home Base AI took too long to answer. Its answer will appear in the chat if it arrives.',true);aiFailure=window.HomeBaseAgentClient?.describeError?.(error)||'Home Base AI could not answer.';const r=window.HomeBaseInternalAI?.ask?.(raw);if(r?.handled){const reason=aiFailure;aiFailure='';window.HomeBaseShell?.setVoiceStatus?.(reason,true);return say(spoken(r.answer));}return command(raw,{type:'model_fallback'});});return;}
  if(raw&&!parsed&&!state.aiUnderstanding&&/(busiest|busy\s+(?:area|zone|neighborhood)|best\s+(?:area|zone|neighborhood)|hotspot|zona\s+(?:más\s+)?(?:activa|ocupada|movida)|área\s+(?:más\s+)?(?:activa|ocupada)|d[oó]nde\s+(?:hay|est[aá])\s+(?:m[aá]s\s+)?demanda)/i.test(raw)){
   const zones=context().zones.filter(z=>Number.isFinite(z.score)).sort((a,b)=>b.score-a.score).slice(0,3);
   if(zones.length)return say('Right now, the highest-scoring demand areas are '+zones.map(z=>z.name).join(', ')+'. This is a Home Base prediction, not a guarantee of ride requests.');
@@ -181,7 +201,7 @@ if(state.aiUnderstanding===undefined)state.aiUnderstanding=true;
   const resetButton=()=>{listening=false;q('#copilotListen').textContent='Talk';q('#copilotListen').setAttribute('aria-label','Start voice conversation');q('#copilotListen').setAttribute('aria-pressed','false');};
   recognition.onstart=()=>{listening=true;q('#copilotListen').textContent='Listening';q('#copilotListen').setAttribute('aria-label','Stop voice conversation');q('#copilotListen').setAttribute('aria-pressed','true');q('#copilotStatus').textContent='Listening · speak naturally';window.HomeBaseShell?.setVoiceStatus?.('Listening…',true);};
   recognition.onresult=e=>{let interim='';for(let i=e.resultIndex;i<e.results.length;i++){const text=e.results[i][0]?.transcript||'';if(e.results[i].isFinal)finalTranscript+=text;else interim+=text}const heard=(finalTranscript||interim).trim();if(heard){latest=heard;window.HomeBaseShell?.setVoiceStatus?.('You · '+heard,true);}if(sent)return;if(finalTranscript.trim()){deliver(finalTranscript);try{recognition.stop()}catch{}return;}clearTimeout(silenceTimer);if(latest){const current=recognition;silenceTimer=setTimeout(()=>{if(sent||!latest)return;try{current.stop()}catch{}deliver(latest);},VOICE_SILENCE_MS);}};
-  recognition.onerror=e=>{clearTimeout(silenceTimer);if(e.error==='no-speech'&&latest&&!sent){deliver(latest);return;}failed=true;if(e.error!=='aborted'){conversationActive=false;voiceEnabled=false}const message=({'not-allowed':'Allow microphone access for Home Base, then tap the voice button again.','service-not-allowed':'Speech input is blocked by this browser.','audio-capture':'Microphone unavailable. Check your audio connection, then try again.','no-speech':'I did not hear anything. Tap the voice button and try again.','network':'Speech recognition service is unavailable. Check your connection and try again.','aborted':'Voice conversation stopped.','language-not-supported':'This browser cannot recognize the selected language. Choose another language or browser.'})[e.error]||'Voice input stopped. Tap the voice button to retry.';q('#copilotStatus').textContent=message;window.HomeBaseShell?.setVoiceStatus?.(message,e.error==='not-allowed'||e.error==='service-not-allowed');if(['not-allowed','service-not-allowed','network','language-not-supported'].includes(e.error))typeInstead();};
+  recognition.onerror=e=>{clearTimeout(silenceTimer);if(e.error==='no-speech'&&latest&&!sent){deliver(latest);return;}if(sent)return;failed=true;if(e.error!=='aborted'){conversationActive=false;voiceEnabled=false}const message=({'not-allowed':'Allow microphone access for Home Base, then tap the voice button again.','service-not-allowed':'Speech input is blocked by this browser.','audio-capture':'Microphone unavailable. Check your audio connection, then try again.','no-speech':'I did not hear anything. Tap the voice button and try again.','network':'Speech recognition service is unavailable. Check your connection and try again.','aborted':'Voice conversation stopped.','language-not-supported':'This browser cannot recognize the selected language. Choose another language or browser.'})[e.error]||'Voice input stopped. Tap the voice button to retry.';q('#copilotStatus').textContent=message;window.HomeBaseShell?.setVoiceStatus?.(message,e.error==='not-allowed'||e.error==='service-not-allowed');if(['not-allowed','service-not-allowed','network','language-not-supported'].includes(e.error))typeInstead();};
   recognition.onend=()=>{clearTimeout(silenceTimer);resetButton();if(!failed&&!sent&&latest){deliver(latest);return;}if(!failed&&!sent&&!speechBusy&&conversationActive&&++emptyVoiceTurns>MAX_EMPTY_VOICE_TURNS){stopConversation('I did not catch that. Tap the voice button to try again, or type your question.');return;}if(!failed&&!speechBusy&&conversationActive&&getVoicePrefs().conversation!==false)setTimeout(()=>listen({resume:true}),240);else if(!failed&&!speechBusy)q('#copilotStatus').textContent='Tap Talk for a voice conversation · advisory';};
   q('#copilotStatus').textContent='Starting microphone…';
   let startTimer=setTimeout(()=>{if(!listening&&conversationActive){try{recognition?.abort()}catch{}resetButton();conversationActive=false;voiceEnabled=false;const message='Home Base could not open speech recognition. On iPhone, allow Microphone access and make sure Dictation is enabled, then tap again. You can type your question in the chat meanwhile.';q('#copilotStatus').textContent=message;window.HomeBaseShell?.setVoiceStatus?.(message,true);typeInstead()}},4500);
