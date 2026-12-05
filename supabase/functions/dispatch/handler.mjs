@@ -29,7 +29,10 @@ export function makeDispatchHandler({engine,authenticate,loadState,loadTrips,par
   let operation='dispatch';try{
    const raw=await request.text();if(raw.length>6_000_000)return response({error:'Request too large',code:'too_large'},413);
    const payload0=JSON.parse(raw);if(raw.length>65536&&!['agent','chat','surge-read'].includes(payload0.operation))return response({error:'Request too large',code:'too_large'},413);
-   const payload=payload0;if(!['score','recommend','chat','agent','agent-result','translate','voice','live-session','live-heartbeat','live-end','allowance','surge-read'].includes(payload.operation))return response({error:'Unsupported operation'},400);operation=payload.operation;
+   const payload=payload0;if(!['score','recommend','chat','agent','agent-result','translate','voice','live-session','live-heartbeat','live-end','allowance','surge-read','voice-trace'].includes(payload.operation))return response({error:'Unsupported operation'},400);operation=payload.operation;
+   // Voice trace: one step of a spoken question, written to the function log only. Carries no
+   // question or answer text; free, never metered.
+   if(payload.operation==='voice-trace'){const clip=(v,n)=>String(v??'').replace(/[\r\n]+/g,' ').slice(0,n);console.log(JSON.stringify({voice_trace:{user:user.id,step:clip(payload.step,24),turn:clip(payload.turn,24),build:clip(payload.build,12),ms:Math.max(0,Math.min(600000,Number(payload.ms)||0)),detail:clip(payload.detail,300)}}));return response({ok:true});}
    if(payload.operation==='allowance'){if(!entitlements)return response({plan:'unmetered'});return response(await entitlements.allowance());}
    if(payload.operation==='live-heartbeat'||payload.operation==='live-end'){
     if(!entitlements)return response({open:false});const id=String(payload.voiceSessionId||'');if(!/^[0-9a-f-]{36}$/i.test(id))return response({error:'Unknown voice session'},400);
