@@ -40,6 +40,6 @@ test('a voice answer always reaches the voice screen and a late mic error cannot
  assert.match(copilot,/say\(answer,\{answer:true,turn\}\)/);
  assert.match(copilot,/if\(pendingReply!==replySequence\)\{window\.HomeBaseShell\?\.logChat\?\.\('assistant',answer\);window\.HomeBaseShell\?\.setVoiceStatus\?\.\(answer,true\);return;\}/);
  assert.match(copilot,/if\(answer\)\{window\.HomeBaseShell\?\.setVoiceStatus\?\.\(displayed,true\);[^\n]*\n  if\(!voiceEnabled\|\|Date\.now\(\)<quietUntil\)/);
- assert.match(copilot,/recognition\.onerror=e=>\{clearTimeout\(silenceTimer\);if\(e\.error==='no-speech'&&latest&&!sent\)\{deliver\(latest\);return;\}if\(sent\)return;/);
+ assert.match(copilot,/recognition\.onerror=e=>\{clearTimeout\(silenceTimer\);voiceTrace\('mic_error'[^;]*;if\(e\.error==='no-speech'&&latest&&!sent\)\{deliver\(latest\);return;\}if\(sent\)return;/);
  assert.doesNotMatch(copilot,/speechSynthesis\.speak\(utterance\);window\.HomeBaseShell\?\.setVoiceStatus\?\.\('Device voice fallback/);
 });

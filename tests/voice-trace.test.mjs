@@ -29,3 +29,13 @@ test('every step of a spoken AI question is traced and an answer can never vanis
  assert.match(copilot,/localStorage\.setItem\(TRACE_KEY,JSON\.stringify\(\{turn\}\)\)/);
  assert.match(copilot,/operation:'voice-trace'/);
 });
+
+test('a cloud sync while voice is running keeps the microphone and the answer in flight',()=>{
+ const reload=copilot.match(/ function reload\(\)\{[^\n]*/)?.[0]||'';
+ assert.match(reload,/const live=conversationActive\|\|listening\|\|speechBusy/);
+ assert.match(reload,/if\(live\)\{[^}]*voiceTrace\('reload_kept'[^]*\}\}else\{radioAddressed=false;voiceEnabled=false;conversationActive=false;recognition\?\.abort\(\);cancelSpeech\(\);\}/);
+ assert.match(reload,/if\(here\)state\.location=here;/);
+ const growth=fs.readFileSync(new URL('../dist/homebase-growth.js',import.meta.url),'utf8');
+ assert.match(growth,/if\(!navigator\.onLine\|\|busy\|\|!me\)return;\n\s*\/\/[^\n]*\n\s*if\(window\.HomeBaseCopilot\?\.voiceActive\?\.\(\)\)return;/);
+ for(const step of ['listen','heard','mic_error','routed'])assert.match(copilot,new RegExp("voiceTrace\\('"+step+"'"),step);
+});
