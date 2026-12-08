@@ -269,6 +269,8 @@
     }
     async function tick() {
       if(!navigator.onLine||busy||!me)return;
+      // Wait for a spoken question and its answer to finish before saving to the cloud.
+      if(window.HomeBaseCopilot?.voiceActive?.())return;
       if(autosave&&canSync(readOwner(),me.id)){
         const next=JSON.stringify([HomeBaseCloud.progressSnapshot(localStorage),read('homeBaseLedger')||[],read('homeBaseTripRows')||[]]);
         if(next!==fingerprint)await action(()=>uploadDevice());
