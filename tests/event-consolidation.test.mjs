@@ -61,7 +61,8 @@ test('neighboring markets sharing an event show it once', () => {
   const payload = { generatedAt: '2026-10-26T22:00:00Z', markets: [
     { id: 'baltimore', center: { lat: 39.2904, lon: -76.6122 }, radiusKm: 58, ticketmaster: { status: 'active', fetchedAt: '2026-10-26T22:00:00Z', events: [show] } },
     { id: 'washington-dc', center: { lat: 38.9072, lon: -77.0369 }, radiusKm: 40, ticketmaster: { status: 'active', fetchedAt: '2026-10-26T22:00:00Z', events: [{ ...show, name: 'Hey, Nothing' }] } }] };
-  const rows = P.eventsForLocation(payload, 39.29, -76.61, Date.parse('2026-10-26T22:00:00Z'));
+  // A driver near Laurel is inside both markets and within 30 miles of the 9:30 Club.
+  const rows = P.eventsForLocation(payload, 39.05, -76.85, Date.parse('2026-10-26T22:00:00Z'));
   assert.equal(rows.length, 1);
 });
 

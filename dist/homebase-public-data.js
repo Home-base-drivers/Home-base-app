@@ -25,12 +25,18 @@
   function distance(a,b){const rad=n=>n*Math.PI/180,h=Math.sin(rad(b[0]-a[0])/2)**2+Math.cos(rad(a[0]))*Math.cos(rad(b[0]))*Math.sin(rad(b[1]-a[1])/2)**2;return 6371*2*Math.atan2(Math.sqrt(h),Math.sqrt(1-h));}
   function point(item){return item&&item.lat!=null&&item.lon!=null&&Number.isFinite(Number(item.lat))&&Number.isFinite(Number(item.lon))&&Math.abs(Number(item.lat))<=90&&Math.abs(Number(item.lon))<=180;}
   function matchingMarkets(payload,lat,lon){return(payload?.markets||[]).filter(m=>point(m.center)&&distance([lat,lon],[Number(m.center.lat),Number(m.center.lon)])<=Number(m.radiusKm||0)).sort((a,b)=>distance([lat,lon],[a.center.lat,a.center.lon])-distance([lat,lon],[b.center.lat,b.center.lon]));}
-  function calendarFresh(feed,generatedAt,now){const fetched=Date.parse(feed?.fetchedAt||generatedAt||'');return Number.isFinite(fetched)&&now-fetched<=24*HOUR&&now-fetched>=-5*60000;}
+  // A calendar lists dated events, so it stays usable as long as the window it was
+  // fetched for (Ticketmaster: 36 h ahead). GitHub has gone up to 26 h between
+  // scheduled refreshes; a 24 h cutoff left drivers with no events at all.
+  const CALENDAR_MAX_AGE=36*HOUR;
+  // Events are shown within 30 miles of the driver (Chris, Dec 10 2026: "Focus on within 30 miles").
+  const EVENT_RADIUS_KM=30*1.609344;
+  function calendarFresh(feed,generatedAt,now){const fetched=Date.parse(feed?.fetchedAt||generatedAt||'');return Number.isFinite(fetched)&&now-fetched<=CALENDAR_MAX_AGE&&now-fetched>=-5*60000;}
   function eventsForLocation(payload,lat,lon,now=Date.now()){
     const rows=[],seen=new Set();
-    // Neighboring markets contribute events too (Baltimore drivers also work DC and
-    // Northern Virginia); the route ranks distant ones by drive time and size.
-    const nearby=(payload?.markets||[]).filter(m=>point(m.center)&&distance([lat,lon],[Number(m.center.lat),Number(m.center.lon)])<=Number(m.radiusKm||0)+70);
+    // Neighboring markets contribute events inside the 30-mile circle too (a Baltimore
+    // driver near Columbia or Laurel also sees Silver Spring); nothing farther is shown.
+    const nearby=(payload?.markets||[]).filter(m=>point(m.center)&&distance([lat,lon],[Number(m.center.lat),Number(m.center.lon)])<=Number(m.radiusKm||0)+EVENT_RADIUS_KM);
     for(const market of nearby)for(const feed of [market.ticketmaster,market.publicRecords,market.publicSports]){
       if(!feed||!['active','partial','stale'].includes(feed.calendarStatus||feed.status)||!calendarFresh(feed,payload.generatedAt,now))continue;
       // Scoreboard state is only current for a short time; observed ends persist in the rows themselves.
@@ -38,7 +44,7 @@
       if(scoreboard&&now-Date.parse(feed.fetchedAt||'')>45*60000)continue;
       for(const e of feed.events||[]){
         const start=Date.parse(e.eventStart),end=Date.parse(e.eventEnd||'');
-        if(isTicketAddon(e.name)||!point(e)||!Number.isFinite(start)||!/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(e.eventStart)||start>now+12*HOUR||(Number.isFinite(end)&&end>start?end<now-90*60000:start<now-6*HOUR)||distance([lat,lon],[Number(e.lat),Number(e.lon)])>(market===nearby.find(m=>distance([lat,lon],[Number(m.center.lat),Number(m.center.lon)])<=Number(m.radiusKm||0))?65:110))continue;
+        if(isTicketAddon(e.name)||!point(e)||!Number.isFinite(start)||!/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(e.eventStart)||start>now+12*HOUR||(Number.isFinite(end)&&end>start?end<now-90*60000:start<now-6*HOUR)||distance([lat,lon],[Number(e.lat),Number(e.lon)])>EVENT_RADIUS_KM)continue;
         const key=eventIdentity(e);
         if(seen.has(key))continue;seen.add(key);
         rows.push({...e,lat:Number(e.lat),lon:Number(e.lon),eventStart:new Date(start),eventEnd:Number.isFinite(end)&&end>start?new Date(end):null});

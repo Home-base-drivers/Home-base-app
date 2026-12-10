@@ -52,14 +52,15 @@ test('event size comes from attendance, pro leagues, or a stadium/arena venue', 
   assert.equal(policy.eventSize({ name: 'Mapped stadium, no date', cat: 'neighborhood', venue: 'Audi Field' }).major, false, 'a venue without a dated event is not an event');
 });
 
-test('a Baltimore driver sees DC market events; ordinary distances still apply to the home market', () => {
+test('a driver near Towson sees events within 30 miles only; DC and New York are left out', () => {
   const now = Date.parse('2026-10-11T20:00:00Z'), start = new Date(now + 2 * 3600_000).toISOString();
   const payload = { generatedAt: new Date(now).toISOString(), markets: [
-    { id: 'baltimore', center: { lat: 39.2904, lon: -76.6122 }, radiusKm: 58, publicRecords: { calendarStatus: 'active', fetchedAt: new Date(now).toISOString(), events: [] } },
+    { id: 'baltimore', center: { lat: 39.2904, lon: -76.6122 }, radiusKm: 58, publicRecords: { calendarStatus: 'active', fetchedAt: new Date(now).toISOString(), events: [{ name: 'Arena show', venue: 'CFG Bank Arena', lat: 39.2885, lon: -76.6189, eventStart: start }] } },
     { id: 'washington-dc', center: { lat: 38.9072, lon: -77.0369 }, radiusKm: 40, publicRecords: { calendarStatus: 'active', fetchedAt: new Date(now).toISOString(), events: [{ name: 'Wizards game', venue: 'Capital One Arena', lat: 38.89806, lon: -77.02083, eventStart: start }] } },
     { id: 'new-york', center: { lat: 40.71, lon: -74.0 }, radiusKm: 65, publicRecords: { calendarStatus: 'active', fetchedAt: new Date(now).toISOString(), events: [{ name: 'NY show', venue: 'MSG', lat: 40.75, lon: -73.99, eventStart: start }] } }] };
+  // Chris, Dec 10 2026: "Focus on within 30 miles". Capital One Arena is about 41 miles from Towson.
   const rows = publicData.eventsForLocation(payload, towson[0], towson[1], now);
-  assert.deepEqual(rows.map(r => r.name), ['Wizards game']);
+  assert.deepEqual(rows.map(r => r.name), ['Arena show']);
 });
 
 test('DC and Virginia events join the route only in rare, very large cases', () => {
