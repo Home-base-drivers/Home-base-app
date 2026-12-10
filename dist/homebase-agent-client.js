@@ -38,7 +38,64 @@
  // A check from the last minute is reused so one question never waits on it twice.
  let lastCheck=null;
  async function signedIn(){if(lastCheck&&Date.now()-lastCheck.at<60000)return lastCheck.value;const b=window.HomeBaseAccounts?.backend;try{const user=await withTimeout(b?.signedInUser?b.signedInUser():b?.getUser?.(),SIGNIN_TIMEOUT_MS,'auth_timeout');const value=!!(user?.id&&!user.is_anonymous);lastCheck=value?{at:Date.now(),value}:null;return value}catch(error){if(error?.code==='auth_timeout'){lastCheck={at:Date.now(),value:true};return true}if(error?.name==='AuthSessionMissingError'||error?.code==='sign_in'||/auth session missing|sign in.*first|invalid session/i.test(error?.message||''))return false;throw error}}
- function ask(raw,prefs={},options={}){return withTimeout(askOnce(raw,prefs,options),options.timeoutMs||ASK_TIMEOUT_MS,'ai_timeout');}
+ // An answer the server finished is never lost. Each question is noted on the phone
+ // until its answer is shown; if the reply is dropped (the app reloads for an update,
+ // iOS pauses the app mid-request, the signal drops), the answer is read back from
+ // the conversation the server saved and shown in the chat.
+ const PENDING_KEY='homeBaseAgentPending',RECOVER_WINDOW_MS=600000,RETRY_DELAYS_MS=[0,4000,10000,20000,40000];
+ const LOCAL_CODES=['plan_required','daily_messages_used_up','monthly_messages_used_up','daily_images_used_up','free_pool_used_up','email_unconfirmed','voice_minutes_used_up','sign_in','ai_not_configured'];
+ let inflight=0,resuming=false;
+ function readPending(){try{return JSON.parse(localStorage.getItem(PENDING_KEY)||'null')}catch{return null}}
+ function writePending(value){try{value?localStorage.setItem(PENDING_KEY,JSON.stringify(value)):localStorage.removeItem(PENDING_KEY)}catch{}}
+ async function savedAnswer(pending){
+  const b=window.HomeBaseAccounts?.backend;if(!b?.agentTurnsSince||!pending?.utterance)return'';
+  // The server saves the question and answer together once it has answered, so the
+  // matching question is always at or after the moment it was asked (30 s for clock drift).
+  const turns=await b.agentTurnsSince(pending.conversationId||'default',new Date(Number(pending.at)-30000).toISOString());
+  let answer='';const list=Array.isArray(turns)?turns:[];
+  list.forEach((turn,i)=>{if(turn?.role==='user'&&String(turn.content||'').trim()===pending.utterance){const next=list.slice(i+1).find(t=>t?.role==='assistant');if(next&&String(next.content||'').trim())answer=String(next.content).trim()}});
+  return answer;
+ }
+ function shownAlready(answer){try{return(JSON.parse(localStorage.getItem('homeBaseCopilotChats')||'[]')||[]).some(c=>(c?.messages||[]).some(m=>m?.role==='assistant'&&String(m.text||'').trim()===answer))}catch{return false}}
+ function deliver(answer){
+  if(!shownAlready(answer))window.HomeBaseShell?.logChat?.('assistant',answer);
+  try{document.dispatchEvent?.(new Event('homebase:agent-answer-recovered'))}catch{}
+ }
+ // Looks for the answer to a question whose reply never reached this phone.
+ async function resumePending(){
+  if(resuming||inflight>0)return false;const first=readPending();if(!first)return false;
+  if(!(Date.now()-Number(first.at)<RECOVER_WINDOW_MS)){writePending(null);return false}
+  resuming=true;
+  try{
+   for(const wait of RETRY_DELAYS_MS){
+    if(wait)await new Promise(r=>setTimeout(r,wait));
+    const pending=readPending();if(inflight>0||!pending||pending.at!==first.at)return false;
+    let answer='';try{answer=await savedAnswer(pending)}catch{}
+    if(answer){writePending(null);deliver(answer);return true}
+   }
+   return false;
+  }finally{resuming=false}
+ }
+ async function ask(raw,prefs={},options={}){
+  const conv=options.conversationId||conversationId(),pending={conversationId:conv,utterance:String(raw||'').trim(),at:Date.now()};
+  inflight++;writePending(pending);
+  try{
+   const result=await withTimeout(askOnce(raw,prefs,{...options,conversationId:conv}),options.timeoutMs||ASK_TIMEOUT_MS,'ai_timeout');
+   writePending(null);return result;
+  }catch(error){
+   // A refusal from the server (plan limits, sign-in) has no answer to find.
+   if(LOCAL_CODES.includes(String(error?.code||''))){writePending(null);throw error}
+   let answer='';try{answer=await savedAnswer(pending)}catch{}
+   if(answer){writePending(null);return{answer,recovered:true}}
+   throw error;
+  }finally{inflight--;if(!inflight&&readPending())setTimeout(()=>resumePending(),0)}
+ }
+ // A release update waits until no question is waiting for its answer and voice is
+ // idle, so reloading never throws away a reply (at most two minutes).
+ function reloadWhenIdle(go){
+  const started=Date.now(),busy=()=>inflight>0||!!window.HomeBaseChat?.pending||!!window.HomeBaseCopilot?.voiceActive?.();
+  const tick=()=>{if(busy()&&Date.now()-started<120000){setTimeout(tick,1500);return}go()};tick();
+ }
  async function askOnce(raw,prefs={},options={}){
   if(!window.HomeBaseAccounts?.backend?.evaluateDispatch)throw new Error('Home Base backend unavailable');
   if(!await signedIn())throw Object.assign(new Error('Sign in first'),{code:'sign_in'});
@@ -50,6 +107,10 @@
   if(actionResults.length){try{const verified=await window.HomeBaseAccounts.backend.evaluateDispatch({operation:'agent-result',...base,context:window.HomeBaseCopilot?.liveContext?.()||{},actionResults});if(verified?.answer)return{...result,...verified,actionResults}}catch(error){return{...result,answer:'The Home Base control was requested, but I could not confirm completion. '+describeError(error),execution:'unconfirmed_action_result',actionResults}}}
   return{...result,actionResults};
  }
- window.HomeBaseAgentClient={ask,execute,actions:Object.keys(actions),conversationId,describeError,signedIn};
+ window.HomeBaseAgentClient={ask,execute,actions:Object.keys(actions),conversationId,describeError,signedIn,resumePending,busy:()=>inflight>0};
+ window.HomeBaseReloadWhenIdle=reloadWhenIdle;
  window.HomeBaseAgentBridge=async function(raw,prefs){const result=await ask(raw,prefs,{channel:prefs?.channel||'voice'});const answer=typeof result?.answer==='string'?result.answer.trim():'';if(!answer)throw new Error('Home Base Agent returned no answer');return answer;};
+ // Check for a missed answer when the app opens and whenever it comes back on screen.
+ if(typeof setTimeout==='function'&&readPending())setTimeout(()=>resumePending(),1500);
+ document.addEventListener?.('visibilitychange',()=>{if(document.visibilityState==='visible')resumePending()});
 })();
