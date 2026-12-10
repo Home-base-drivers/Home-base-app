@@ -436,6 +436,12 @@ export function createHomeBaseBackend(client, options = {}) {
       const me=await user();
       return result(await client.from('dispatch_recommendations').upsert({...row,user_id:me.id},{onConflict:'user_id,recommendation_id'}));
     },
+    // Turns the server saved for one AI conversation, so an answer the phone
+    // missed (app reloaded, iOS paused it, the reply was dropped) can still be shown.
+    async agentTurnsSince(conversationId, since) {
+      const me=await user();
+      return result(await client.from('homebase_agent_turns').select('role,content,created_at').eq('user_id',me.id).eq('conversation_id',String(conversationId||'default')).gte('created_at',String(since)).order('created_at',{ascending:true}).limit(20));
+    },
     async listDispatchRecommendations() {
       const me=await user();
       return result(await client.from('dispatch_recommendations').select('*').eq('user_id',me.id).order('recorded_at',{ascending:false}).limit(500));
