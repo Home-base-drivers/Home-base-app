@@ -78,20 +78,22 @@ var require_homebase_public_data = __commonJS({
       function matchingMarkets(payload, lat, lon) {
         return (payload?.markets || []).filter((m) => point(m.center) && distance([lat, lon], [Number(m.center.lat), Number(m.center.lon)]) <= Number(m.radiusKm || 0)).sort((a, b) => distance([lat, lon], [a.center.lat, a.center.lon]) - distance([lat, lon], [b.center.lat, b.center.lon]));
       }
+      const CALENDAR_MAX_AGE = 36 * HOUR3;
+      const EVENT_RADIUS_KM = 30 * 1.609344;
       function calendarFresh(feed, generatedAt, now) {
         const fetched = Date.parse(feed?.fetchedAt || generatedAt || "");
-        return Number.isFinite(fetched) && now - fetched <= 24 * HOUR3 && now - fetched >= -5 * 6e4;
+        return Number.isFinite(fetched) && now - fetched <= CALENDAR_MAX_AGE && now - fetched >= -5 * 6e4;
       }
       function eventsForLocation(payload, lat, lon, now = Date.now()) {
         const rows = [], seen = /* @__PURE__ */ new Set();
-        const nearby = (payload?.markets || []).filter((m) => point(m.center) && distance([lat, lon], [Number(m.center.lat), Number(m.center.lon)]) <= Number(m.radiusKm || 0) + 70);
+        const nearby = (payload?.markets || []).filter((m) => point(m.center) && distance([lat, lon], [Number(m.center.lat), Number(m.center.lon)]) <= Number(m.radiusKm || 0) + EVENT_RADIUS_KM);
         for (const market of nearby) for (const feed of [market.ticketmaster, market.publicRecords, market.publicSports]) {
           if (!feed || !["active", "partial", "stale"].includes(feed.calendarStatus || feed.status) || !calendarFresh(feed, payload.generatedAt, now)) continue;
           const scoreboard = feed === market.publicSports;
           if (scoreboard && now - Date.parse(feed.fetchedAt || "") > 45 * 6e4) continue;
           for (const e of feed.events || []) {
             const start = Date.parse(e.eventStart), end = Date.parse(e.eventEnd || "");
-            if (isTicketAddon(e.name) || !point(e) || !Number.isFinite(start) || !/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(e.eventStart) || start > now + 12 * HOUR3 || (Number.isFinite(end) && end > start ? end < now - 90 * 6e4 : start < now - 6 * HOUR3) || distance([lat, lon], [Number(e.lat), Number(e.lon)]) > (market === nearby.find((m) => distance([lat, lon], [Number(m.center.lat), Number(m.center.lon)]) <= Number(m.radiusKm || 0)) ? 65 : 110)) continue;
+            if (isTicketAddon(e.name) || !point(e) || !Number.isFinite(start) || !/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(e.eventStart) || start > now + 12 * HOUR3 || (Number.isFinite(end) && end > start ? end < now - 90 * 6e4 : start < now - 6 * HOUR3) || distance([lat, lon], [Number(e.lat), Number(e.lon)]) > EVENT_RADIUS_KM) continue;
             const key = eventIdentity(e);
             if (seen.has(key)) continue;
             seen.add(key);

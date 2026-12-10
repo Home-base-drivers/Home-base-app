@@ -39,7 +39,7 @@ test('scheduled calendars remain usable beyond the 25-minute pricing expiry and 
   const events=publicData.eventsForLocation(payload,51.5,-.12,now);assert.equal(events.length,2,'different performances are not collapsed by name');
   assert.equal(publicData.calendarCoverage({...payload,generatedAt:new Date(now).toISOString()},51.5,-.12,now).fetchedAt,fetchedAt,'deployment time cannot replace the actual calendar fetch time');
   assert.equal(publicData.eventsForLocation(payload,40.94,-74.07,now).length,0,'London cannot transplant to Paramus');
-  assert.equal(publicData.eventsForLocation({...payload,markets:[{...entry,publicRecords:{...entry.publicRecords,fetchedAt:new Date(now-25*3600000).toISOString()}}]},51.5,-.12,now).length,0);
+  assert.equal(publicData.eventsForLocation({...payload,markets:[{...entry,publicRecords:{...entry.publicRecords,fetchedAt:new Date(now-37*3600000).toISOString()}}]},51.5,-.12,now).length,0,'a calendar older than its 36 h window is hidden');
 });
 test('ticket add-ons are excluded at ingestion and from saved feeds without hiding real shows',()=>{
   const names=['VIP Bowling Lane Add On - White Denim - Not a Concert Ticket','2026 NY Yankees Division Series Game 3 * Premium Seating *','Pinstripe Pass * 2026 NY Yankees Division Series Game 3','Concert Parking','Concert VIP Upgrade'];
