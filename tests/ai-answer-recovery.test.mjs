@@ -14,14 +14,14 @@ const user = { id: 'driver-1' };
 const hang = () => new Promise(() => {});
 
 function memoryStorage(seed = {}) {
-  const data = { ...seed };
+  const data = { homeBaseCopilotActiveChat: JSON.stringify('chat-1'), ...seed };
   return { data, getItem: k => (k in data ? data[k] : null), setItem: (k, v) => { data[k] = String(v); }, removeItem: k => { delete data[k]; } };
 }
 
 function loadAgentClient({ backend, storage = memoryStorage(), chat = null, copilot = null }) {
   const logged = [], listeners = {};
   const ctx = {
-    localStorage: storage, navigator: { language: 'en-US' }, console, setTimeout, clearTimeout, Promise, Date, JSON, Event: class { constructor(type) { this.type = type; } },
+    crypto: { randomUUID: (() => { let n = 0; return () => 'request-' + (++n); })() }, localStorage: storage, navigator: { language: 'en-US' }, console, setTimeout, clearTimeout, Promise, Date, JSON, Event: class { constructor(type) { this.type = type; } },
     document: { getElementById: () => null, visibilityState: 'visible', addEventListener: (type, fn) => { listeners[type] = fn; }, dispatchEvent: () => true },
   };
   ctx.window = ctx;
@@ -34,81 +34,56 @@ function loadAgentClient({ backend, storage = memoryStorage(), chat = null, copi
   return { agent: ctx.HomeBaseAgentClient, reloadWhenIdle: ctx.HomeBaseReloadWhenIdle, logged, storage, listeners };
 }
 
-const saved = (question, answer, at = new Date()) => [
-  { role: 'user', content: question, created_at: at.toISOString() },
-  { role: 'assistant', content: answer, created_at: at.toISOString() },
-];
 
-test('the backend reads one conversation of the signed-in driver, oldest first', async () => {
+test('recovery lookup scopes the answer to authenticated user, chat and exact request ID', async () => {
   const calls = [];
-  const query = new Proxy({}, { get: (_, name) => name === 'then' ? undefined : (...args) => { calls.push([name, ...args]); return name === 'limit' ? Promise.resolve({ data: [{ role: 'assistant', content: 'hi' }], error: null }) : query; } });
+  const query = new Proxy({}, { get: (_, name) => name === 'then' ? undefined : (...args) => {
+    calls.push([name, ...args]); return name === 'maybeSingle' ? Promise.resolve({ data: { content: 'hi' }, error: null }) : query;
+  } });
   const client = { auth: { getUser: async () => ({ data: { user }, error: null }) }, from: table => { calls.push(['from', table]); return query; } };
-  const rows = await createHomeBaseBackend(client).agentTurnsSince('chat-1', '2026-12-10T18:40:00.000Z');
-  assert.deepEqual(rows, [{ role: 'assistant', content: 'hi' }]);
-  assert.deepEqual(calls, [
-    ['from', 'homebase_agent_turns'], ['select', 'role,content,created_at'], ['eq', 'user_id', 'driver-1'], ['eq', 'conversation_id', 'chat-1'],
-    ['gte', 'created_at', '2026-12-10T18:40:00.000Z'], ['order', 'created_at', { ascending: true }], ['limit', 20],
+  assert.deepEqual(await createHomeBaseBackend(client).agentAnswerForRequest('chat-1', 'request-2'), { content: 'hi' });
+  assert.deepEqual(calls.filter(([method]) => method === 'eq'), [
+    ['eq','user_id','driver-1'], ['eq','conversation_id','chat-1'], ['eq','role','assistant'], ['eq','context->>clientRequestId','request-2'],
   ]);
 });
 
-test('a reply dropped on the way to the phone is read back from the saved conversation', async () => {
-  const question = 'What traffic issue is near harbor tunnel';
+test('a dropped response recovers by its outbound request ID, not identical question text', async () => {
+  const seen = [];
   const backend = {
     signedInUser: async () => user,
-    evaluateDispatch: async () => { throw new Error('Load failed'); },
-    agentTurnsSince: async () => saved(question, 'Southbound tube closes at 9 p.m. tonight.'),
+    evaluateDispatch: async p => { seen.push(p.clientRequestId); throw new Error('Load failed'); },
+    agentAnswerForRequest: async (conv,id) => { assert.equal(conv,'chat-1'); assert.equal(id,seen.at(-1)); return {content: id === 'request-1' ? 'Old answer' : 'New answer'}; },
   };
   const { agent, storage } = loadAgentClient({ backend });
-  const result = await agent.ask(question, {}, { channel: 'chat', conversationId: 'chat-1' });
-  assert.equal(result.answer, 'Southbound tube closes at 9 p.m. tonight.');
-  assert.equal(result.recovered, true);
+  assert.equal((await agent.ask('Same question')).answer, 'Old answer');
+  assert.equal((await agent.ask('Same question')).answer, 'New answer');
+  assert.notEqual(seen[0],seen[1]);
   assert.equal(storage.getItem('homeBaseAgentPending'), null);
 });
 
-test('a question still waiting when the app reloads gets its answer shown after the reload', async () => {
-  const question = 'What traffic issue is near harbor tunnel';
-  const storage = memoryStorage({ homeBaseAgentPending: JSON.stringify({ conversationId: 'chat-1', utterance: question, at: Date.now() - 5000 }) });
-  let since = null;
-  const backend = { agentTurnsSince: async (conv, from) => { since = { conv, from }; return saved(question, 'Expect one tube on two-way traffic until 3 a.m.'); } };
-  const { agent, logged } = loadAgentClient({ backend, storage });
-  assert.equal(await agent.resumePending(), true);
-  assert.deepEqual(logged, [{ role: 'assistant', text: 'Expect one tube on two-way traffic until 3 a.m.' }]);
-  assert.equal(since.conv, 'chat-1');
-  assert.ok(Date.parse(since.from) <= Date.now() - 30000, 'looks back far enough for clock drift');
-  assert.equal(storage.getItem('homeBaseAgentPending'), null);
-  assert.equal(await agent.resumePending(), false, 'an answer is shown once');
-});
-
-test('an answer that is already in the chat is not shown twice', async () => {
+test('reload delivers each outstanding request once, even if the text is identical', async () => {
   const storage = memoryStorage({
-    homeBaseAgentPending: JSON.stringify({ conversationId: 'chat-1', utterance: 'hi', at: Date.now() }),
-    homeBaseCopilotChats: JSON.stringify([{ id: 'chat-1', messages: [{ role: 'user', text: 'hi' }, { role: 'assistant', text: 'Hello there' }] }]),
+    homeBaseAgentPending: JSON.stringify(['r1','r2'].map(requestId => ({conversationId:'chat-1',requestId,at:Date.now()}))),
+    homeBaseCopilotChats: JSON.stringify([{id:'other',messages:[{role:'assistant',text:'Same reply'}]}]),
   });
-  const { agent, logged } = loadAgentClient({ backend: { agentTurnsSince: async () => saved('hi', 'Hello there') }, storage });
+  const { agent, logged } = loadAgentClient({ storage, backend: { agentAnswerForRequest:async () => ({content:'Same reply'}) } });
   assert.equal(await agent.resumePending(), true);
-  assert.deepEqual(logged, []);
+  assert.deepEqual(logged,[{role:'assistant',text:'Same reply'},{role:'assistant',text:'Same reply'}]);
+  assert.equal(await agent.resumePending(), false);
 });
 
-test('only the answer to the same question counts, never an older reply', async () => {
-  const storage = memoryStorage({ homeBaseAgentPending: JSON.stringify({ conversationId: 'chat-1', utterance: 'Where should I drive?', at: Date.now() }) });
-  const turns = [...saved('How was my week?', 'Good week.'), { role: 'user', content: 'Where should I drive?', created_at: new Date().toISOString() }];
-  const { agent, logged } = loadAgentClient({ backend: { agentTurnsSince: async () => turns }, storage });
-  // The real answer is not saved yet: nothing is shown and the question stays noted.
-  const t = Date.now();
-  const found = await Promise.race([agent.resumePending(), new Promise(r => setTimeout(() => r('still-looking'), 300))]);
-  assert.equal(found, 'still-looking');
-  assert.deepEqual(logged, []);
-  assert.ok(storage.getItem('homeBaseAgentPending'));
-  assert.ok(Date.now() - t < 2000);
-  storage.removeItem('homeBaseAgentPending'); // a new question replaces the note; the search stops
+test('a pending reply is not shown in a different active conversation', async () => {
+  const storage = memoryStorage({homeBaseAgentPending:JSON.stringify([{conversationId:'other',requestId:'r1',at:Date.now()}])});
+  const { agent, logged } = loadAgentClient({ storage, backend:{agentAnswerForRequest:async () => {throw new Error('should not query');}} });
+  assert.equal(await agent.resumePending(),false);
+  assert.deepEqual(logged,[]);
 });
-
 test('plan limits and sign-in refusals are not looked up again', async () => {
   let lookups = 0;
   const backend = {
     signedInUser: async () => user,
     evaluateDispatch: async () => { throw Object.assign(new Error('used up'), { code: 'daily_messages_used_up' }); },
-    agentTurnsSince: async () => { lookups++; return []; },
+    agentAnswerForRequest: async () => { lookups++; return []; },
   };
   const { agent, storage } = loadAgentClient({ backend });
   await assert.rejects(agent.ask('hi', {}, { channel: 'chat' }), e => e.code === 'daily_messages_used_up');
@@ -117,7 +92,7 @@ test('plan limits and sign-in refusals are not looked up again', async () => {
 });
 
 test('a normal answer clears the note so nothing is shown twice', async () => {
-  const backend = { signedInUser: async () => user, evaluateDispatch: async () => ({ answer: 'Hi' }), agentTurnsSince: async () => { throw new Error('should not look'); } };
+  const backend = { signedInUser: async () => user, evaluateDispatch: async () => ({ answer: 'Hi' }), agentAnswerForRequest: async () => { throw new Error('should not look'); } };
   const { agent, storage } = loadAgentClient({ backend });
   assert.equal((await agent.ask('hi', {}, { channel: 'chat' })).answer, 'Hi');
   assert.equal(storage.getItem('homeBaseAgentPending'), null);
@@ -125,7 +100,7 @@ test('a normal answer clears the note so nothing is shown twice', async () => {
 
 test('a release update waits while a question is waiting for its answer', async () => {
   let release;
-  const backend = { signedInUser: async () => user, evaluateDispatch: () => new Promise(r => { release = r; }), agentTurnsSince: async () => [] };
+  const backend = { signedInUser: async () => user, evaluateDispatch: () => new Promise(r => { release = r; }), agentAnswerForRequest: async () => [] };
   const { agent, reloadWhenIdle } = loadAgentClient({ backend });
   const asked = agent.ask('hi', {}, { channel: 'chat' });
   await new Promise(r => setTimeout(r, 10));
@@ -160,5 +135,5 @@ test('the app shell routes the update reload through the idle check and still re
 test('the app looks for a missed answer when it opens and when it comes back on screen', () => {
   const src = fs.readFileSync('dist/homebase-agent-client.js', 'utf8');
   assert.match(src, /addEventListener\?\.\('visibilitychange'/);
-  assert.match(src, /if\(typeof setTimeout==='function'&&readPending\(\)\)setTimeout\(\(\)=>resumePending\(\),1500\)/);
+  assert.match(src, /if\(typeof setTimeout==='function'&&readPending\(\)\.length\)setTimeout\(\(\)=>resumePending\(\),1500\)/);
 });
