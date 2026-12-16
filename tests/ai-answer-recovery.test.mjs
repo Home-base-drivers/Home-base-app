@@ -76,8 +76,7 @@ test('plan limits and sign-in refusals are not looked up again', async () => {
   let lookups = 0;
   const backend = {
     signedInUser: async () => user,
-    evaluateDispatch: async () => { throw Object.assign(new Error('used up'), { code: 'daily_messages_used_up' }); },
-    evaluateDispatch: async () => { lookups++; return []; },
+    evaluateDispatch: async p => { if(p.operation==='agent-recovery'){lookups++;return null;} throw Object.assign(new Error('used up'), { code: 'daily_messages_used_up' }); },
   };
   const { agent, storage } = loadAgentClient({ backend });
   await assert.rejects(agent.ask('hi', {}, { channel: 'chat' }), e => e.code === 'daily_messages_used_up');
@@ -86,7 +85,7 @@ test('plan limits and sign-in refusals are not looked up again', async () => {
 });
 
 test('a normal answer clears the note so nothing is shown twice', async () => {
-  const backend = { signedInUser: async () => user, evaluateDispatch: async () => ({ answer: 'Hi' }), evaluateDispatch: async () => { throw new Error('should not look'); } };
+  const backend = { signedInUser: async () => user, evaluateDispatch: async p => {if(p.operation==='agent-recovery')throw new Error('should not look');return {answer:'Hi'};} };
   const { agent, storage } = loadAgentClient({ backend });
   assert.equal((await agent.ask('hi', {}, { channel: 'chat' })).answer, 'Hi');
   assert.equal(storage.getItem('homeBaseAgentPending'), null);
@@ -94,7 +93,7 @@ test('a normal answer clears the note so nothing is shown twice', async () => {
 
 test('a release update waits while a question is waiting for its answer', async () => {
   let release;
-  const backend = { signedInUser: async () => user, evaluateDispatch: () => new Promise(r => { release = r; }), evaluateDispatch: async () => [] };
+  const backend = { signedInUser: async () => user, evaluateDispatch: () => new Promise(r => { release = r; }) };
   const { agent, reloadWhenIdle } = loadAgentClient({ backend });
   const asked = agent.ask('hi', {}, { channel: 'chat' });
   await new Promise(r => setTimeout(r, 10));
