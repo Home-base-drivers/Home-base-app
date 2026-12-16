@@ -105,7 +105,7 @@ function errorWithCode(message,code){return Object.assign(new Error(message),{co
 export function makeHomeBaseAgent({provider='openai',apiKey,model='gpt-6-luna',visionModel,fastModel,fetchImpl=fetch,loadMemory,loadTurns,saveTurn,upsertMemories,forgetMemories=async()=>{},loadForecast=async()=>null,timeoutMs=60000}={}){
  // Cost bounds per message (we pay per message): recent history only, compact
  // context, short replies, and the plan's web-search allowance.
- return async({userId,utterance,context={},conversationId='default',capabilities=[],actionResults=[],channel='voice',attachments=[],webSearches}={})=>{
+ return async({userId,utterance,context={},conversationId='default',capabilities=[],actionResults=[],channel='voice',attachments=[],webSearches,clientRequestId}={})=>{
   if(!apiKey)throw errorWithCode('Home Base AI is not configured.','ai_not_configured');
   if(!userId)throw errorWithCode('Sign in first.','sign_in');
   const images=cleanAttachments(attachments);
@@ -176,7 +176,7 @@ ${typed?'- This message was TYPED in the Home Base chat screen. Reply like a cap
    if(typed&&sources.length)answer+='\n\n**Sources:** '+sources.map(s=>'['+String(s.title).replace(/[\[\]]/g,'')+']('+s.url+')').join(' · ');
    const savedUtterance=(utterance.trim()||'(photo)')+(images.length&&utterance.trim()?' [photo attached]':'');
    await saveTurn(userId,conversationId,'user',savedUtterance,context);
-   await saveTurn(userId,conversationId,'assistant',answer,{channel});
+   await saveTurn(userId,conversationId,'assistant',answer,{channel,...(clientRequestId?{clientRequestId}:{})});
    try{
     const learned=await claudeJson({apiKey,fetchImpl,timeoutMs:12000,stage:'memory',model:fastModel||model,maxTokens:600,name:'save_memories',system:LEARN_SYSTEM,
      user:'Existing memory:\n'+memoryLines(memories,3000)+'\n\nDriver said: '+savedUtterance+'\nHome Base answered: '+answer.slice(0,3000),schema:LEARN_SCHEMA});
@@ -197,7 +197,7 @@ ${typed?'- This message was TYPED in the Home Base chat screen. Reply like a cap
   if(!answer)throw errorWithCode('Home Base AI returned no answer.','ai_empty');
   const savedUtterance=(utterance.trim()||'(photo)')+(images.length&&utterance.trim()?' [photo attached]':'');
   await saveTurn(userId,conversationId,'user',savedUtterance,context);
-  await saveTurn(userId,conversationId,'assistant',answer,{channel});
+  await saveTurn(userId,conversationId,'assistant',answer,{channel,...(clientRequestId?{clientRequestId}:{})});
   try{
    const learn=await fetchImpl('https://api.openai.com/v1/responses',{method:'POST',signal:AbortSignal.timeout(9000),headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},body:JSON.stringify({model,store:false,instructions:'Extract only durable driver-specific information that should improve future Home Base recommendations: explicit preferences, goals, constraints, repeated lessons, stable facts, or strategies. Do not save transient weather, one-time locations, secrets, passwords, exact home address, health data, or guesses. Return JSON only.',input:'User: '+savedUtterance+'\nAssistant: '+answer,max_output_tokens:400,text:{format:{type:'json_schema',name:'homebase_memory_update',strict:true,schema:{type:'object',additionalProperties:false,required:['memories'],properties:{memories:{type:'array',maxItems:5,items:{type:'object',additionalProperties:false,required:['key','type','summary','confidence'],properties:{key:{type:'string'},type:{type:'string',enum:['preference','goal','constraint','lesson','fact','strategy']},summary:{type:'string'},confidence:{type:'number'}}}}}}}}})});
    if(learn.ok){const lp=await learn.json(),raw=outputText(lp),parsed=JSON.parse(raw||'{"memories":[]}');if(Array.isArray(parsed.memories)&&parsed.memories.length)await upsertMemories(userId,parsed.memories);}

@@ -1,6 +1,6 @@
 import {failureDetails} from './errors.mjs';
 // Shared foreground dispatch endpoint. Auth is checked before reading private driver data.
-export function makeDispatchHandler({engine,authenticate,loadState,loadTrips,parseLanguage,translateLanguage,synthesizeVoice,createLiveSession,agent,surgeReader=null,entitlements=null,reportFailure=details=>console.error(JSON.stringify({event:'homebase_dispatch_failure',...details}))}) {
+export function makeDispatchHandler({engine,authenticate,loadState,loadTrips,parseLanguage,translateLanguage,synthesizeVoice,createLiveSession,agent,loadAgentAnswer=null,surgeReader=null,entitlements=null,reportFailure=details=>console.error(JSON.stringify({event:'homebase_dispatch_failure',...details}))}) {
  const headers={'Content-Type':'application/json','Access-Control-Allow-Origin':'https://home-base-drivers.github.io','Access-Control-Allow-Headers':'authorization,apikey,content-type,x-client-info','Access-Control-Allow-Methods':'POST,OPTIONS'};
  const response=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{...headers,'Cache-Control':'no-store'}});
  const failure=(error,operation)=>{const details=failureDetails(error),requestId=globalThis.crypto?.randomUUID?.()||'unavailable';reportFailure({operation,request_id:requestId,...details});const status=PAYWALL.has(details.code)?402:['ai_not_configured','ai_no_credit'].includes(details.code)?503:details.code==='ai_timeout'?504:details.code==='ai_provider_error'?502:400;return response({error:error?.message||'Home Base AI is unavailable.',...details,request_id:requestId},status)};
@@ -29,7 +29,13 @@ export function makeDispatchHandler({engine,authenticate,loadState,loadTrips,par
   let operation='dispatch';try{
    const raw=await request.text();if(raw.length>6_000_000)return response({error:'Request too large',code:'too_large'},413);
    const payload0=JSON.parse(raw);if(raw.length>65536&&!['agent','chat','surge-read'].includes(payload0.operation))return response({error:'Request too large',code:'too_large'},413);
-   const payload=payload0;if(!['score','recommend','chat','agent','agent-result','translate','voice','live-session','live-heartbeat','live-end','allowance','surge-read','voice-trace'].includes(payload.operation))return response({error:'Unsupported operation'},400);operation=payload.operation;
+   const payload=payload0;if(!['score','recommend','chat','agent','agent-result','translate','voice','live-session','live-heartbeat','live-end','allowance','surge-read','voice-trace','agent-recovery'].includes(payload.operation))return response({error:'Unsupported operation'},400);operation=payload.operation;
+   if(operation==='agent-recovery'){
+    const id=payload.clientRequestId;
+    if(typeof id!=='string'||!/^[0-9a-f-]{36}$/i.test(id))return response({error:'Invalid request ID'},400);
+    if(!loadAgentAnswer)return response({error:'Reply recovery unavailable'},503);
+    return response(await loadAgentAnswer(user.id,String(payload.conversationId||'default').slice(0,120),id));
+   }
    // Voice trace: one step of a spoken question, written to the function log only. Carries no
    // question or answer text; free, never metered.
    if(payload.operation==='voice-trace'){const clip=(v,n)=>String(v??'').replace(/[\r\n]+/g,' ').slice(0,n);console.log(JSON.stringify({voice_trace:{user:user.id,step:clip(payload.step,24),turn:clip(payload.turn,24),build:clip(payload.build,12),ms:Math.max(0,Math.min(600000,Number(payload.ms)||0)),detail:clip(payload.detail,300)}}));return response({ok:true});}
@@ -64,7 +70,7 @@ export function makeDispatchHandler({engine,authenticate,loadState,loadTrips,par
    }
    if(payload.operation==='surge-read'){if(!surgeReader)return response({error:'Screenshot reading is not set up.',code:'ai_not_configured'},503);return response(await metered(()=>surgeReader({image:payload.image,market:payload.market,hint:payload.hint})));}
    if(payload.operation==='translate'){if(!translateLanguage)return response({translated:false,provider:'not_configured'});return response(await metered(()=>translateLanguage(payload.text,payload.locale)));}
-   if(payload.operation==='agent'||payload.operation==='agent-result'||payload.operation==='chat'){if(agent){try{return response(await metered(()=>agent({webSearches:usage?usage.web_searches:undefined,userId:user.id,utterance:typeof payload.utterance==='string'?payload.utterance:'',context:payload.context||{},conversationId:String(payload.conversationId||'default').slice(0,120),capabilities:payload.capabilities||[],actionResults:payload.actionResults||[],channel:payload.channel==='chat'?'chat':'voice',attachments:payload.attachments||[]})));}catch(e){return failure(e,payload.operation);}}const language=parseLanguage?await metered(()=>parseLanguage(payload.utterance,payload.locale,payload.context)):{command:engine.parseCommand(payload.utterance),provider:'not_configured',execution:'advisory'};return response(language);}
+   if(payload.operation==='agent'||payload.operation==='agent-result'||payload.operation==='chat'){if(agent){try{return response(await metered(()=>agent({webSearches:usage?usage.web_searches:undefined,userId:user.id,utterance:typeof payload.utterance==='string'?payload.utterance:'',context:payload.context||{},conversationId:String(payload.conversationId||'default').slice(0,120),clientRequestId:typeof payload.clientRequestId==='string'&&/^[a-f0-9-]{36}$/i.test(payload.clientRequestId)?payload.clientRequestId:undefined,capabilities:payload.capabilities||[],actionResults:payload.actionResults||[],channel:payload.channel==='chat'?'chat':'voice',attachments:payload.attachments||[]})));}catch(e){return failure(e,payload.operation);}}const language=parseLanguage?await metered(()=>parseLanguage(payload.utterance,payload.locale,payload.context)):{command:engine.parseCommand(payload.utterance),provider:'not_configured',execution:'advisory'};return response(language);}
    const stored=await loadState(user.id),trips=await loadTrips(user.id);
    const state=engine.DriverState.create({...stored,...payload.state});
    // Request context is driver-reported; no client can create official capability support.

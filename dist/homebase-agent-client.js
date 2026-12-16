@@ -38,18 +38,64 @@
  // A check from the last minute is reused so one question never waits on it twice.
  let lastCheck=null;
  async function signedIn(){if(lastCheck&&Date.now()-lastCheck.at<60000)return lastCheck.value;const b=window.HomeBaseAccounts?.backend;try{const user=await withTimeout(b?.signedInUser?b.signedInUser():b?.getUser?.(),SIGNIN_TIMEOUT_MS,'auth_timeout');const value=!!(user?.id&&!user.is_anonymous);lastCheck=value?{at:Date.now(),value}:null;return value}catch(error){if(error?.code==='auth_timeout'){lastCheck={at:Date.now(),value:true};return true}if(error?.name==='AuthSessionMissingError'||error?.code==='sign_in'||/auth session missing|sign in.*first|invalid session/i.test(error?.message||''))return false;throw error}}
- function ask(raw,prefs={},options={}){return withTimeout(askOnce(raw,prefs,options),options.timeoutMs||ASK_TIMEOUT_MS,'ai_timeout');}
+ // Persist each request independently; recovered replies must match its exact ID.
+ const PENDING_KEY='homeBaseAgentPending',RECOVER_WINDOW_MS=600000,RETRY_DELAYS_MS=[0,4000,10000,20000,40000];
+ const LOCAL_CODES=['plan_required','daily_messages_used_up','monthly_messages_used_up','daily_images_used_up','free_pool_used_up','email_unconfirmed','voice_minutes_used_up','sign_in','ai_not_configured'];
+ let inflight=0,resuming=false;
+ function readPending(){try{const value=JSON.parse(localStorage.getItem(PENDING_KEY)||'[]');return Array.isArray(value)?value.filter(p=>p?.requestId&&Date.now()-p.at<RECOVER_WINDOW_MS):[]}catch{return[]}}
+ function writePending(pending,remove=false){try{const queue=readPending().filter(p=>p.requestId!==pending.requestId);if(!remove)queue.push(pending);queue.length?localStorage.setItem(PENDING_KEY,JSON.stringify(queue)):localStorage.removeItem(PENDING_KEY)}catch{}}
+ async function savedAnswer(pending){
+  const b=window.HomeBaseAccounts?.backend;if(!b?.evaluateDispatch||!pending?.requestId)return'';
+  const row=await b.evaluateDispatch({operation:'agent-recovery',conversationId:pending.conversationId,clientRequestId:pending.requestId});
+  return typeof row?.content==='string'?row.content.trim():'';
+ }
+ async function resumePending(){
+  if(resuming||inflight>0||!readPending().length)return false;
+  resuming=true;
+  try{
+   let delivered=false;
+   for(const wait of RETRY_DELAYS_MS){
+    if(wait)await new Promise(r=>setTimeout(r,wait));
+    const queue=readPending().filter(p=>p.conversationId===conversationId());
+    if(inflight||!queue.length)return delivered;
+    for(const pending of queue){
+     let answer='';try{answer=await savedAnswer(pending)}catch{}
+     // Never insert a recovered reply into a different active chat.
+     if(!answer||inflight||pending.conversationId!==conversationId()||!readPending().some(p=>p.requestId===pending.requestId)||!window.HomeBaseShell?.logChat)continue;
+     window.HomeBaseShell.logChat('assistant',answer);writePending(pending,true);delivered=true;
+     try{document.dispatchEvent?.(new Event('homebase:agent-answer-recovered'))}catch{}
+    }
+   }
+   return delivered;
+  }finally{resuming=false}
+ }
+ async function ask(raw,prefs={},options={}){
+  const conv=options.conversationId||conversationId(),requestId=window.crypto?.randomUUID?.();
+  const pending={conversationId:conv,requestId,at:Date.now()};
+  inflight++;if(requestId)writePending(pending);
+  try{
+   const result=await withTimeout(askOnce(raw,prefs,{...options,conversationId:conv,requestId}),options.timeoutMs||ASK_TIMEOUT_MS,'ai_timeout');
+   if(requestId)writePending(pending,true);return result;
+  }catch(error){
+   if(LOCAL_CODES.includes(String(error?.code||''))){if(requestId)writePending(pending,true);throw error}
+   let answer='';try{answer=await savedAnswer(pending)}catch{}
+   if(answer&&conv===conversationId()){writePending(pending,true);return{answer,recovered:true}}
+   throw error;
+  }finally{inflight--;if(!inflight&&readPending().length)setTimeout(()=>resumePending(),0)}
+ }
  async function askOnce(raw,prefs={},options={}){
   if(!window.HomeBaseAccounts?.backend?.evaluateDispatch)throw new Error('Home Base backend unavailable');
   if(!await signedIn())throw Object.assign(new Error('Sign in first'),{code:'sign_in'});
   const channel=options.channel||prefs.channel||'voice',attachments=Array.isArray(options.attachments)?options.attachments.slice(0,1):[];
-  const base={utterance:String(raw||'').trim(),locale:prefs.locale||navigator.language||'en-US',conversationId:options.conversationId||conversationId(),channel};
+  const base={utterance:String(raw||'').trim(),locale:prefs.locale||navigator.language||'en-US',conversationId:options.conversationId||conversationId(),channel,clientRequestId:options.requestId};
   const result=await window.HomeBaseAccounts.backend.evaluateDispatch({operation:'agent',...base,context:window.HomeBaseCopilot?.liveContext?.()||{},capabilities:Object.keys(actions),attachments});
   const requested=Array.isArray(result?.actions)?result.actions:result?.action?[result.action]:[];
   const actionResults=[];for(const action of requested)actionResults.push(await execute(action));
   if(actionResults.length){try{const verified=await window.HomeBaseAccounts.backend.evaluateDispatch({operation:'agent-result',...base,context:window.HomeBaseCopilot?.liveContext?.()||{},actionResults});if(verified?.answer)return{...result,...verified,actionResults}}catch(error){return{...result,answer:'The Home Base control was requested, but I could not confirm completion. '+describeError(error),execution:'unconfirmed_action_result',actionResults}}}
   return{...result,actionResults};
  }
- window.HomeBaseAgentClient={ask,execute,actions:Object.keys(actions),conversationId,describeError,signedIn};
+ window.HomeBaseAgentClient={ask,execute,actions:Object.keys(actions),conversationId,describeError,signedIn,resumePending};
  window.HomeBaseAgentBridge=async function(raw,prefs){const result=await ask(raw,prefs,{channel:prefs?.channel||'voice'});const answer=typeof result?.answer==='string'?result.answer.trim():'';if(!answer)throw new Error('Home Base Agent returned no answer');return answer;};
+ if(typeof setTimeout==='function'&&readPending().length)setTimeout(()=>resumePending(),1500);
+ document.addEventListener?.('visibilitychange',()=>{if(document.visibilityState==='visible')resumePending()});
 })();
