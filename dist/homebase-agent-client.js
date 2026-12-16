@@ -45,8 +45,8 @@
  function readPending(){try{const value=JSON.parse(localStorage.getItem(PENDING_KEY)||'[]');return Array.isArray(value)?value.filter(p=>p?.requestId&&Date.now()-p.at<RECOVER_WINDOW_MS):[]}catch{return[]}}
  function writePending(pending,remove=false){try{const queue=readPending().filter(p=>p.requestId!==pending.requestId);if(!remove)queue.push(pending);queue.length?localStorage.setItem(PENDING_KEY,JSON.stringify(queue)):localStorage.removeItem(PENDING_KEY)}catch{}}
  async function savedAnswer(pending){
-  const b=window.HomeBaseAccounts?.backend;if(!b?.agentAnswerForRequest||!pending?.requestId)return'';
-  const row=await b.agentAnswerForRequest(pending.conversationId,pending.requestId);
+  const b=window.HomeBaseAccounts?.backend;if(!b?.evaluateDispatch||!pending?.requestId)return'';
+  const row=await b.evaluateDispatch({operation:'agent-recovery',conversationId:pending.conversationId,clientRequestId:pending.requestId});
   return typeof row?.content==='string'?row.content.trim():'';
  }
  async function resumePending(){
