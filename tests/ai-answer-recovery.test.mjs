@@ -8,7 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import { createHomeBaseBackend } from '../src/backend-client.mjs';
+import { makeDispatchHandler } from '../supabase/functions/dispatch/handler.mjs';
 
 const user = { id: 'driver-1' };
 const hang = () => new Promise(() => {});
@@ -35,24 +35,18 @@ function loadAgentClient({ backend, storage = memoryStorage(), chat = null, copi
 }
 
 
-test('recovery lookup scopes the answer to authenticated user, chat and exact request ID', async () => {
-  const calls = [];
-  const query = new Proxy({}, { get: (_, name) => name === 'then' ? undefined : (...args) => {
-    calls.push([name, ...args]); return name === 'maybeSingle' ? Promise.resolve({ data: { content: 'hi' }, error: null }) : query;
-  } });
-  const client = { auth: { getUser: async () => ({ data: { user }, error: null }) }, from: table => { calls.push(['from', table]); return query; } };
-  assert.deepEqual(await createHomeBaseBackend(client).agentAnswerForRequest('chat-1', 'request-2'), { content: 'hi' });
-  assert.deepEqual(calls.filter(([method]) => method === 'eq'), [
-    ['eq','user_id','driver-1'], ['eq','conversation_id','chat-1'], ['eq','role','assistant'], ['eq','context->>clientRequestId','request-2'],
-  ]);
+test('recovery endpoint uses authenticated driver and exact conversation and request ID', async () => {
+  const id='00000000-0000-4000-8000-000000000001',calls=[];
+  const handler=makeDispatchHandler({authenticate:async()=>user,loadAgentAnswer:async (...args)=>{calls.push(args);return {content:'hi'};}});
+  const res=await handler(new Request('https://test.invalid',{method:'POST',headers:{Authorization:'Bearer test'},body:JSON.stringify({operation:'agent-recovery', userId:'ignored',conversationId:'chat-1',clientRequestId:id})}));
+  assert.equal(res.status,200);assert.deepEqual(await res.json(),{content:'hi'});assert.deepEqual(calls,[['driver-1','chat-1',id]]);
 });
 
 test('a dropped response recovers by its outbound request ID, not identical question text', async () => {
   const seen = [];
   const backend = {
     signedInUser: async () => user,
-    evaluateDispatch: async p => { seen.push(p.clientRequestId); throw new Error('Load failed'); },
-    agentAnswerForRequest: async (conv,id) => { assert.equal(conv,'chat-1'); assert.equal(id,seen.at(-1)); return {content: id === 'request-1' ? 'Old answer' : 'New answer'}; },
+    evaluateDispatch: async p => { if(p.operation==='agent-recovery'){assert.equal(p.conversationId,'chat-1');assert.equal(p.clientRequestId,seen.at(-1));return {content:p.clientRequestId==='request-1'?'Old answer':'New answer'};}seen.push(p.clientRequestId);throw new Error('Load failed'); },
   };
   const { agent, storage } = loadAgentClient({ backend });
   assert.equal((await agent.ask('Same question')).answer, 'Old answer');
@@ -66,7 +60,7 @@ test('reload delivers each outstanding request once, even if the text is identic
     homeBaseAgentPending: JSON.stringify(['r1','r2'].map(requestId => ({conversationId:'chat-1',requestId,at:Date.now()}))),
     homeBaseCopilotChats: JSON.stringify([{id:'other',messages:[{role:'assistant',text:'Same reply'}]}]),
   });
-  const { agent, logged } = loadAgentClient({ storage, backend: { agentAnswerForRequest:async () => ({content:'Same reply'}) } });
+  const { agent, logged } = loadAgentClient({ storage, backend: { evaluateDispatch:async () => ({content:'Same reply'}) } });
   assert.equal(await agent.resumePending(), true);
   assert.deepEqual(logged,[{role:'assistant',text:'Same reply'},{role:'assistant',text:'Same reply'}]);
   assert.equal(await agent.resumePending(), false);
@@ -74,7 +68,7 @@ test('reload delivers each outstanding request once, even if the text is identic
 
 test('a pending reply is not shown in a different active conversation', async () => {
   const storage = memoryStorage({homeBaseAgentPending:JSON.stringify([{conversationId:'other',requestId:'r1',at:Date.now()}])});
-  const { agent, logged } = loadAgentClient({ storage, backend:{agentAnswerForRequest:async () => {throw new Error('should not query');}} });
+  const { agent, logged } = loadAgentClient({ storage, backend:{evaluateDispatch:async () => {throw new Error('should not query');}} });
   assert.equal(await agent.resumePending(),false);
   assert.deepEqual(logged,[]);
 });
@@ -83,7 +77,7 @@ test('plan limits and sign-in refusals are not looked up again', async () => {
   const backend = {
     signedInUser: async () => user,
     evaluateDispatch: async () => { throw Object.assign(new Error('used up'), { code: 'daily_messages_used_up' }); },
-    agentAnswerForRequest: async () => { lookups++; return []; },
+    evaluateDispatch: async () => { lookups++; return []; },
   };
   const { agent, storage } = loadAgentClient({ backend });
   await assert.rejects(agent.ask('hi', {}, { channel: 'chat' }), e => e.code === 'daily_messages_used_up');
@@ -92,7 +86,7 @@ test('plan limits and sign-in refusals are not looked up again', async () => {
 });
 
 test('a normal answer clears the note so nothing is shown twice', async () => {
-  const backend = { signedInUser: async () => user, evaluateDispatch: async () => ({ answer: 'Hi' }), agentAnswerForRequest: async () => { throw new Error('should not look'); } };
+  const backend = { signedInUser: async () => user, evaluateDispatch: async () => ({ answer: 'Hi' }), evaluateDispatch: async () => { throw new Error('should not look'); } };
   const { agent, storage } = loadAgentClient({ backend });
   assert.equal((await agent.ask('hi', {}, { channel: 'chat' })).answer, 'Hi');
   assert.equal(storage.getItem('homeBaseAgentPending'), null);
@@ -100,7 +94,7 @@ test('a normal answer clears the note so nothing is shown twice', async () => {
 
 test('a release update waits while a question is waiting for its answer', async () => {
   let release;
-  const backend = { signedInUser: async () => user, evaluateDispatch: () => new Promise(r => { release = r; }), agentAnswerForRequest: async () => [] };
+  const backend = { signedInUser: async () => user, evaluateDispatch: () => new Promise(r => { release = r; }), evaluateDispatch: async () => [] };
   const { agent, reloadWhenIdle } = loadAgentClient({ backend });
   const asked = agent.ask('hi', {}, { channel: 'chat' });
   await new Promise(r => setTimeout(r, 10));
