@@ -442,6 +442,10 @@ export function createHomeBaseBackend(client, options = {}) {
       const me=await user();
       return result(await client.from('homebase_agent_turns').select('role,content,created_at').eq('user_id',me.id).eq('conversation_id',String(conversationId||'default')).gte('created_at',String(since)).order('created_at',{ascending:true}).limit(20));
     },
+    async agentAnswerForRequest(conversationId, requestId) {
+      const me=await user();
+      return result(await client.from('homebase_agent_turns').select('content').eq('user_id',me.id).eq('conversation_id',String(conversationId||'default')).eq('role','assistant').eq('context->>clientRequestId',String(requestId)).order('created_at',{ascending:false}).limit(1).maybeSingle());
+    },
     async listDispatchRecommendations() {
       const me=await user();
       return result(await client.from('dispatch_recommendations').select('*').eq('user_id',me.id).order('recorded_at',{ascending:false}).limit(500));
