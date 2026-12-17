@@ -38,7 +38,8 @@ test('a first service-worker install does not reload the app',()=>{
 });
 
 test('a release upgrade still reloads once so drivers get the new version',()=>{
- const guard=html.match(/if\(!replacingWorker\)return;if\(!sessionStorage\.getItem\('hb-release-reload-v(\d+)'\)\)\{sessionStorage\.setItem\('hb-release-reload-v(\d+)','1'\);location\.reload\(\)\}/);
+ // The reload waits (at most two minutes) while an AI question is waiting for its answer.
+ const guard=html.match(/if\(!replacingWorker\)return;if\(!sessionStorage\.getItem\('hb-release-reload-v(\d+)'\)\)\{sessionStorage\.setItem\('hb-release-reload-v(\d+)','1'\);\(window\.HomeBaseReloadWhenIdle\|\|\(go=>go\(\)\)\)\(\(\)=>location\.reload\(\)\)\}/);
  assert.ok(guard,'the one-shot reload must stay reachable behind the controller check');
  assert.equal(guard[1],guard[2]);
 });
