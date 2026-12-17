@@ -36,7 +36,7 @@ test('after coming back, the answer still gets at least 10 seconds',async()=>{
 });
 
 test('a second tap while recording sends the words already heard instead of throwing them away',()=>{
- assert.match(copilot,/if\(!resume&&\(listening\|\|conversationActive\|\|speechBusy\)\)\{if\(listening&&finishByTap\?\.\(\)\)return;stopConversation\(\);return;\}/);
+ assert.match(copilot,/if\(!resume&&\(listening\|\|conversationActive\|\|speechBusy\)\)\{if\(listening&&finishByTap\?\.\(\)\)return;if\(!listening&&aiThinking\)\{conversationActive=false;/);
  assert.match(copilot,/finishByTap=\(\)=>\{if\(sent\|\|!latest\|\|recognition!==session\)return false;conversationActive=false;voiceTrace\('tap_stop',listenId,'chars '\+latest\.length\);try\{session\.stop\(\)\}catch\{\}return deliver\(latest\);\};/);
  assert.match(copilot,/sent=true;finishByTap=null;/,'a sent turn cannot be sent twice by a later tap');
  assert.match(copilot,/voiceEnabled=false;finishByTap=null;try\{recognition\?\.abort\(\)\}/,'stopping voice clears the pending tap');
@@ -50,4 +50,13 @@ test('a release update waits while a question or voice is in progress',()=>{
  assert.match(client,/window\.HomeBaseReloadWhenIdle=reloadWhenIdle;/);
  assert.match(client,/busy=\(\)=>inflight>0\|\|!!window\.HomeBaseChat\?\.pending\|\|!!window\.HomeBaseCopilot\?\.voiceActive\?\.\(\)/);
  assert.match(client,/Date\.now\(\)-started<120000/,'never waits more than two minutes');
+});
+
+test('stopping the recording never cancels or mutes the spoken answer',()=>{
+ const finish=copilot.slice(copilot.indexOf('finishByTap=()=>{'),copilot.indexOf('return deliver(latest);};'));
+ assert.doesNotMatch(finish,/cancelSpeech|voiceEnabled=false|stopConversation/,'tap while recording only stops the microphone');
+ const thinking=copilot.slice(copilot.indexOf('if(!listening&&aiThinking){'),copilot.indexOf('}stopConversation();return;}',copilot.indexOf('if(!listening&&aiThinking){')));
+ assert.ok(thinking.length>0);assert.doesNotMatch(thinking,/cancelSpeech|voiceEnabled=false|recognition\?\.abort/,'tap while thinking keeps the reply');
+ assert.match(copilot,/aiThinking=true;const done=\(\)=>\{aiThinking=false;/);
+ assert.doesNotMatch(copilot.slice(copilot.indexOf(' async function say('),copilot.indexOf(' async function say(')+400),/voiceEnabled/,'speaking the answer does not depend on the microphone being on');
 });
