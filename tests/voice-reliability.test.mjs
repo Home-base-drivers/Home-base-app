@@ -20,7 +20,7 @@ test('an empty microphone does not restart forever', () => {
 });
 
 test('Claude answers and GPT voice have deadlines, and a late answer is still written', () => {
-  assert.match(copilot, /withTimeout\(request,AI_ANSWER_TIMEOUT_MS,'ai_timeout'\)/);
+  assert.match(copilot, /visibleTimeout\(request,AI_ANSWER_TIMEOUT_MS,'ai_timeout'\)/, 'the answer deadline only counts while Home Base is on screen');
   assert.match(copilot, /request\.then\(late=>\{[^}]*logChat\?\.\('assistant',text\)/);
   assert.match(copilot, /withTimeout\(HomeBaseAccounts\.backend\.evaluateDispatch\(\{operation:'voice'/);
   assert.match(copilot, /withTimeout\(aiAudioContext\.resume\?\.\(\),1500,'audio_resume_timeout'\)/);

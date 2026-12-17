@@ -83,6 +83,12 @@
    throw error;
   }finally{inflight--;if(!inflight&&readPending().length)setTimeout(()=>resumePending(),0)}
  }
+ // A release update waits until no question is waiting for its answer and voice is
+ // idle, so reloading never throws away a reply (at most two minutes).
+ function reloadWhenIdle(go){
+  const started=Date.now(),busy=()=>inflight>0||!!window.HomeBaseChat?.pending||!!window.HomeBaseCopilot?.voiceActive?.();
+  const tick=()=>{if(busy()&&Date.now()-started<120000){setTimeout(tick,1500);return}go()};tick();
+ }
  async function askOnce(raw,prefs={},options={}){
   if(!window.HomeBaseAccounts?.backend?.evaluateDispatch)throw new Error('Home Base backend unavailable');
   if(!await signedIn())throw Object.assign(new Error('Sign in first'),{code:'sign_in'});
@@ -94,7 +100,8 @@
   if(actionResults.length){try{const verified=await window.HomeBaseAccounts.backend.evaluateDispatch({operation:'agent-result',...base,context:window.HomeBaseCopilot?.liveContext?.()||{},actionResults});if(verified?.answer)return{...result,...verified,actionResults}}catch(error){return{...result,answer:'The Home Base control was requested, but I could not confirm completion. '+describeError(error),execution:'unconfirmed_action_result',actionResults}}}
   return{...result,actionResults};
  }
- window.HomeBaseAgentClient={ask,execute,actions:Object.keys(actions),conversationId,describeError,signedIn,resumePending};
+ window.HomeBaseAgentClient={ask,execute,actions:Object.keys(actions),conversationId,describeError,signedIn,resumePending,busy:()=>inflight>0};
+ window.HomeBaseReloadWhenIdle=reloadWhenIdle;
  window.HomeBaseAgentBridge=async function(raw,prefs){const result=await ask(raw,prefs,{channel:prefs?.channel||'voice'});const answer=typeof result?.answer==='string'?result.answer.trim():'';if(!answer)throw new Error('Home Base Agent returned no answer');return answer;};
  if(typeof setTimeout==='function'&&readPending().length)setTimeout(()=>resumePending(),1500);
  document.addEventListener?.('visibilitychange',()=>{if(document.visibilityState==='visible')resumePending()});

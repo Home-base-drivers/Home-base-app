@@ -54,7 +54,8 @@ async function start(){
  if(active||starting)return stop();
  // Phone voice that already ended must not keep the button tied to the old session.
  if(guestActive&&window.HomeBaseCopilot?.voiceActive?.()===false)guestActive=false;
- if(guestActive)return oldToggle?.();
+ // A second tap while the phone is listening, thinking or talking stops it, however voice was started.
+ if(guestActive||window.HomeBaseCopilot?.voiceActive?.()===true){guestActive=true;return oldToggle?.();}
  // Hybrid (default): talk runs on the phone for free; commands and the built-in
  // AI answer, Plus questions go to GPT as text. GPT Live (metered minutes) opens
  // only in Live mode or when the driver says "let's talk".
