@@ -151,3 +151,20 @@ test('surge readings: drivers add and see only their own; the same app, minute a
   await assert.rejects(as(db, 'authenticated', alice, () => add([{ ...row, shown_usd: 500 }])));
   await db.close();
 });
+
+test('fuel fills are private to the driver who added them', async () => {
+  const db = await database();
+  await as(db, 'authenticated', alice, () => db.query("insert into public.fuel_fills(fill_id,local_date,gallons,total_cost,odometer) values ('f1','2026-01-02',10.5,35.25,100000)"));
+  const mine = await as(db, 'authenticated', alice, () => db.query('select fill_id, user_id from public.fuel_fills'));
+  assert.deepEqual(mine.rows, [{ fill_id: 'f1', user_id: alice }]);
+  const theirs = await as(db, 'authenticated', bob, () => db.query('select count(*)::int n from public.fuel_fills'));
+  assert.equal(theirs.rows[0].n, 0);
+  await assert.rejects(as(db, 'authenticated', bob, () => db.query("insert into public.fuel_fills(user_id,fill_id,local_date,total_cost) values ($1,'x','2026-01-02',1)", [alice])));
+  const updated = await as(db, 'authenticated', bob, () => db.query("update public.fuel_fills set total_cost=0 returning 1"));
+  assert.equal(updated.rows.length, 0);
+  await assert.rejects(as(db, 'anon', null, () => db.query('select * from public.fuel_fills')));
+  await as(db, 'authenticated', alice, () => db.query('select public.delete_my_home_base_data()'));
+  const after = await db.query('select count(*)::int n from public.fuel_fills');
+  assert.equal(after.rows[0].n, 0);
+  await db.close();
+});

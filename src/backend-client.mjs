@@ -313,6 +313,37 @@ export function createHomeBaseBackend(client, options = {}) {
         .order('record_id').range(offset, offset + limit - 1));
       return rows.map(fromEarningsRecord);
     },
+    // Private fuel log: the driver's own gas fill-ups, readable only by them.
+    async saveFuelFills(rows) {
+      const me = await user();
+      if (!Array.isArray(rows) || rows.length > 500) throw new TypeError('Choose up to 500 fuel fills to save.');
+      const records = rows.map(r => {
+        if (!r || typeof r.fillId !== 'string' || !r.fillId || r.fillId.length > 128) throw new TypeError('Each fill needs an ID.');
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(String(r.date || ''))) throw new TypeError('Each fill needs a date.');
+        const cost = Number(r.totalCost);
+        if (!Number.isFinite(cost) || cost < 0) throw new TypeError('Each fill needs a total cost.');
+        const num = v => v === null || v === undefined || v === '' ? null : Number(v);
+        return { user_id: me.id, fill_id: r.fillId, local_date: r.date, filled_at: r.filledAt || null, time_note: r.timeNote || null,
+          gallons: num(r.gallons), total_cost: cost, price_per_gallon: num(r.pricePerGallon), odometer: num(r.odometer),
+          full_tank: r.fullTank !== false, personal: r.personal === true,
+          source: ['manual', 'screenshot', 'csv'].includes(r.source) ? r.source : 'manual', note: r.note ? String(r.note).slice(0, 255) : null };
+      });
+      if (new Set(records.map(r => r.fill_id)).size !== records.length) throw new TypeError('Duplicate fill IDs within this import.');
+      return result(await client.from('fuel_fills').upsert(records, { onConflict: 'user_id,fill_id' }).select('fill_id'));
+    },
+    async listFuelFills() {
+      const me = await user();
+      const rows = [];
+      for (let offset = 0; ; offset += 500) {
+        const page = result(await client.from('fuel_fills').select('*').eq('user_id', me.id).order('local_date').order('fill_id').range(offset, offset + 499));
+        rows.push(...page);
+        if (page.length < 500) break;
+      }
+      return rows.map(r => ({ fillId: r.fill_id, date: r.local_date, filledAt: r.filled_at, timeNote: r.time_note,
+        gallons: r.gallons === null ? null : Number(r.gallons), totalCost: Number(r.total_cost),
+        pricePerGallon: r.price_per_gallon === null ? null : Number(r.price_per_gallon), odometer: r.odometer === null ? null : Number(r.odometer),
+        fullTank: r.full_tank, personal: r.personal, source: r.source, note: r.note }));
+    },
     async connections() {
       const me = await user();
       const rows = result(await client.from('account_connections').select('platform,provider,status,last_synced_at,last_error_code')
@@ -443,9 +474,9 @@ export function createHomeBaseBackend(client, options = {}) {
     async dataInventory() {
       const me = await user();
       const output = {};
-      for (const table of ['privacy_preferences','consent_receipts','usage_events','model_predictions','shift_observations','subscriptions','driver_dispatch_state','dispatch_recommendations','trip_rows','user_calendar_sources','user_calendar_areas']) {
+      for (const table of ['privacy_preferences','consent_receipts','usage_events','model_predictions','shift_observations','subscriptions','driver_dispatch_state','dispatch_recommendations','trip_rows','user_calendar_sources','user_calendar_areas','fuel_fills']) {
         const rows = [];
-        const order = {consent_receipts:'receipt_id',usage_events:'event_id',model_predictions:'prediction_id',shift_observations:'observation_id',dispatch_recommendations:'recommendation_id',trip_rows:'id',user_calendar_sources:'url',user_calendar_areas:'lat'}[table] || 'user_id';
+        const order = {consent_receipts:'receipt_id',usage_events:'event_id',model_predictions:'prediction_id',shift_observations:'observation_id',dispatch_recommendations:'recommendation_id',trip_rows:'id',user_calendar_sources:'url',user_calendar_areas:'lat',fuel_fills:'fill_id'}[table] || 'user_id';
         for (let offset = 0; ; offset += 500) {
           const page = result(await client.from(table).select('*').eq('user_id', me.id).order(order).range(offset, offset + 499));
           rows.push(...page);

@@ -158,6 +158,25 @@
       res.day={gross:e,hours:h,grossRate:e/h,gas:dayGas,fixed:dayFixed,repairs:dayRepairs,costs,costShare:costs/e,net,netRate:net/h,per3:net/h*3,milesKnown:dayGas!=null};}
     return res;
   }
+  // Fuel log: fill-ups each driver records for themselves. Economy is worked out fill to
+  // fill from odometer readings (miles since the last full fill / gallons put in now), never
+  // from the dash range. Fills marked personal stay out of driving costs.
+  function fuelSummary(fills){
+    const list=(fills||[]).filter(f=>f&&/^\d{4}-\d{2}-\d{2}$/.test(f.date||'')&&Number.isFinite(Number(f.totalCost)))
+      .map(f=>({...f,totalCost:Number(f.totalCost),gallons:f.gallons==null?null:Number(f.gallons),odometer:f.odometer==null?null:Number(f.odometer)}))
+      .sort((a,b)=>a.date.localeCompare(b.date)||(a.odometer??0)-(b.odometer??0)||String(a.filledAt||'').localeCompare(String(b.filledAt||'')));
+    let total=0,driving=0,personal=0,gallons=0,segMiles=0,segGallons=0,segCost=0,prev=null;const segments=[];
+    for(const f of list){
+      total+=f.totalCost;if(f.personal)personal+=f.totalCost;else driving+=f.totalCost;if(f.gallons>0)gallons+=f.gallons;
+      if(prev&&prev.fullTank!==false&&f.fullTank!==false&&prev.odometer>0&&f.odometer>prev.odometer&&f.gallons>0){
+        const miles=f.odometer-prev.odometer;segMiles+=miles;segGallons+=f.gallons;segCost+=f.totalCost;
+        segments.push({from:prev.date,to:f.date,miles,gallons:f.gallons,mpg:miles/f.gallons,costPerMile:f.totalCost/miles});
+      }
+      if(f.odometer>0)prev=f;
+    }
+    return {fills:list.length,total,driving,personal,gallons,segments,miles:segMiles,
+      mpg:segGallons>0?segMiles/segGallons:null,costPerMile:segMiles>0?segCost/segMiles:null};
+  }
   function mount(root,{records,money,timezone,onOptions,view,onViewChange,importedCount,manualCount,weeklyGoal=0}){
     root.querySelector('.platform-connection-status')?.remove();
     const section=root.querySelector('#earningsCsv')?.closest('section');
@@ -215,6 +234,33 @@
     renderEmpowerCompare();
     renderGoalPace();
     renderCarCosts();
+    renderFuelLog();
+    function renderFuelLog(){
+      root.querySelector('#fuelLog')?.remove();
+      const backend=typeof window!=='undefined'&&window.HomeBaseAccounts?.backend;
+      const box=document.createElement('section');box.id='fuelLog';box.className='workspace-section';
+      const today=dayKey(Date.now(),timezone);
+      box.innerHTML='<h3>FUEL LOG · YOUR FILL-UPS</h3><p class="earnings-data-note">Add each fill-up from the pump receipt. Only you can see your fills. Fuel economy is worked out fill to fill from your odometer. Mark a fill personal to keep it out of driving costs.</p>'+
+        '<style>#fuelLog .emp-in{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:8px 0}#fuelLog .emp-in label{font-size:.6rem;color:var(--muted,#9fb3c0);display:grid;gap:4px}#fuelLog .emp-in input{width:100%;min-height:38px;border-radius:8px;border:1px solid rgba(91,145,178,.5);background:#061018;color:#fff;font:700 .9rem Arial,sans-serif;padding:6px 8px}#fuelLog .emp-in label.chk{display:flex;align-items:center;gap:6px}#fuelLog .emp-in label.chk input{width:auto;min-height:0}#fuelLog .car-row{display:flex;justify-content:space-between;font-size:.72rem;padding:4px 0;border-bottom:1px solid rgba(94,155,190,.15)}#fuelLog button{min-height:38px;border-radius:8px;border:0;background:#d6a537;color:#061018;font:800 .8rem Arial,sans-serif;padding:0 14px}</style>'+
+        '<form class="emp-in" id="fuelForm"><label>Date<input type="date" name="date" required value="'+esc(today)+'"></label><label>Total paid ($)<input type="number" name="cost" min="0" step="0.01" required></label>'+
+        '<label>Gallons<input type="number" name="gallons" min="0" step="0.001"></label><label>Odometer<input type="number" name="odometer" min="0" step="1"></label>'+
+        '<label class="chk"><input type="checkbox" name="full" checked> Filled the tank</label><label class="chk"><input type="checkbox" name="personal"> Personal trip</label>'+
+        '<button type="submit">Add fill-up</button></form><div class="fuel-result"></div>';
+      const anchor=root.querySelector('#carCosts');if(anchor)anchor.after(box);else root.append(box);
+      const out=box.querySelector('.fuel-result'),form=box.querySelector('#fuelForm');
+      const show=fills=>{const r=fuelSummary(fills);
+        if(!r.fills){out.innerHTML='<p class="earnings-empty">No fill-ups yet.</p>';return;}
+        out.innerHTML='<div class="planner-metrics">'+[['Fill-ups',String(r.fills)],['Driving gas',money(r.driving)],['Personal gas',money(r.personal)],['Fill-to-fill MPG',r.mpg?r.mpg.toFixed(1):'Need two full fills'],['Gas per mile',r.costPerMile?'$'+r.costPerMile.toFixed(3):'—'],['Gallons',r.gallons.toFixed(3)]].map(([a,b])=>'<div><span>'+a+'</span><b>'+esc(b)+'</b></div>').join('')+'</div>'+
+          (fills||[]).slice().sort((a,b)=>b.date.localeCompare(a.date)).slice(0,20).map(f=>'<div class="car-row"><span>'+esc(f.date)+(f.personal?' · personal':'')+(f.odometer!=null?' · '+esc(Number(f.odometer).toLocaleString())+' mi':'')+'</span><b>'+money(Number(f.totalCost))+(f.gallons!=null?' · '+esc(Number(f.gallons).toFixed(3))+' gal':'')+'</b></div>').join('');};
+      if(!backend){form.hidden=true;out.innerHTML='<p class="earnings-empty">Sign in to keep a fuel log.</p>';return;}
+      let fills=[];
+      backend.listFuelFills().then(rows=>{fills=rows;show(fills);}).catch(()=>{form.hidden=true;out.innerHTML='<p class="earnings-empty">Sign in to keep a fuel log.</p>';});
+      form.onsubmit=async ev=>{ev.preventDefault();const d=new FormData(form),num=k=>d.get(k)===''?null:Number(d.get(k));
+        const fill={fillId:'fill-'+d.get('date')+'-'+Date.now().toString(36),date:d.get('date'),totalCost:num('cost'),gallons:num('gallons'),odometer:num('odometer'),fullTank:!!d.get('full'),personal:!!d.get('personal'),source:'manual'};
+        if(fill.gallons>0&&fill.totalCost>0)fill.pricePerGallon=Math.round(fill.totalCost/fill.gallons*1000)/1000;
+        try{await backend.saveFuelFills([fill]);fills=[...fills,fill];form.reset();form.querySelector('[name=date]').value=today;form.querySelector('[name=full]').checked=true;show(fills);}
+        catch(e){out.insertAdjacentHTML('afterbegin','<p class="earnings-empty">Could not save this fill-up. Try again.</p>');}};
+    }
     function renderCarCosts(){
       root.querySelector('#carCosts')?.remove();
       const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k)||'null')??d}catch(e){return d}};
@@ -285,5 +331,5 @@
       box.querySelectorAll('[data-k]').forEach(i=>i.oninput=update);update();
     }
   }
-  return {EMPOWER_FLEX,empowerFlexFee,carKey,carExpenseType,parseCsv,carExpensesFromCsv,carCostSummary,workingRate,questPlan,compareEmpower,platformRate,dayKey,recordDay,periodStart,historyView,mount};
+  return {EMPOWER_FLEX,empowerFlexFee,carKey,carExpenseType,parseCsv,carExpensesFromCsv,carCostSummary,fuelSummary,workingRate,questPlan,compareEmpower,platformRate,dayKey,recordDay,periodStart,historyView,mount};
 });
