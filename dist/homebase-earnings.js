@@ -165,14 +165,20 @@
     const list=(fills||[]).filter(f=>f&&/^\d{4}-\d{2}-\d{2}$/.test(f.date||'')&&Number.isFinite(Number(f.totalCost)))
       .map(f=>({...f,totalCost:Number(f.totalCost),gallons:f.gallons==null?null:Number(f.gallons),odometer:f.odometer==null?null:Number(f.odometer)}))
       .sort((a,b)=>a.date.localeCompare(b.date)||(a.odometer??0)-(b.odometer??0)||String(a.filledAt||'').localeCompare(String(b.filledAt||'')));
-    let total=0,driving=0,personal=0,gallons=0,segMiles=0,segGallons=0,segCost=0,prev=null;const segments=[];
+    // A fill with no odometer, or a partial fill, still burned gas between two full fills with
+    // odometers: its gallons and cost go into the next measured span. A fill whose gallons are
+    // unknown breaks the span, because the gas used in it can't be counted.
+    let total=0,driving=0,personal=0,gallons=0,segMiles=0,segGallons=0,segCost=0,prev=null,carryG=0,carryC=0,broken=false;const segments=[];
     for(const f of list){
       total+=f.totalCost;if(f.personal)personal+=f.totalCost;else driving+=f.totalCost;if(f.gallons>0)gallons+=f.gallons;
-      if(prev&&prev.fullTank!==false&&f.fullTank!==false&&prev.odometer>0&&f.odometer>prev.odometer&&f.gallons>0){
-        const miles=f.odometer-prev.odometer;segMiles+=miles;segGallons+=f.gallons;segCost+=f.totalCost;
-        segments.push({from:prev.date,to:f.date,miles,gallons:f.gallons,mpg:miles/f.gallons,costPerMile:f.totalCost/miles});
+      if(!(f.gallons>0)){broken=true;if(f.odometer>0){prev=null;carryG=0;carryC=0;}continue;}
+      if(!(f.odometer>0)){carryG+=f.gallons;carryC+=f.totalCost;continue;}
+      if(prev&&!broken&&f.odometer>prev.odometer){
+        if(f.fullTank===false){carryG+=f.gallons;carryC+=f.totalCost;continue;}
+        const miles=f.odometer-prev.odometer,g=carryG+f.gallons,c=carryC+f.totalCost;segMiles+=miles;segGallons+=g;segCost+=c;
+        segments.push({from:prev.date,to:f.date,miles,gallons:g,mpg:miles/g,costPerMile:c/miles});
       }
-      if(f.odometer>0)prev=f;
+      carryG=0;carryC=0;broken=false;prev=f.fullTank===false?null:f;
     }
     return {fills:list.length,total,driving,personal,gallons,segments,miles:segMiles,
       mpg:segGallons>0?segMiles/segGallons:null,costPerMile:segMiles>0?segCost/segMiles:null};
