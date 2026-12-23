@@ -20,9 +20,15 @@ export function validArchive(value) {
 export function checkedToday(entry, now, timeZone) {
   return !!entry?.lastSuccessAt && entry.lastSuccessDay === localDay(now, timeZone) && Date.parse(entry.lastSuccessAt) <= now && now - Date.parse(entry.lastSuccessAt) < 26 * HOUR;
 }
-// Archived events still relevant now: not over, and starting within the horizon.
+// Events that must not be revived: postponed, canceled, TBA/unscheduled.
+export function isSuppressed(e) {
+  const status = String(e.eventStatus || e.status || '').toLowerCase();
+  return /postpon|cancel|tbd|tba|unscheduled/.test(status);
+}
+// Archived events still relevant now: not over, not suppressed, and starting within the horizon.
 export function archivedEvents(entry, now, horizonHours) {
   return (entry?.events || []).filter(e => {
+    if (isSuppressed(e)) return false;
     const start = Date.parse(e.eventStart), end = Date.parse(e.eventEnd);
     if (!Number.isFinite(start)) return false;
     if (Number.isFinite(end) && end > start ? end < now - 90 * 60_000 : start < now - 6 * HOUR) return false;
@@ -32,6 +38,7 @@ export function archivedEvents(entry, now, horizonHours) {
 // Merge one check into the archive entry. A successful read replaces the saved
 // events from now on (the window it covered) and keeps recent past ones; a failed
 // or empty-because-broken read keeps every saved event.
+// Suppressed (postponed/canceled) events are retained as tombstones but not used for live demand.
 export function mergeCheck(entry, result, { now, market, kind = 'venue', timeZone }) {
   const prev = entry || {};
   // A calendar that answers but suddenly lists nothing while saved events are still
