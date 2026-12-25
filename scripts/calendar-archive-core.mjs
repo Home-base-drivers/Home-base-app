@@ -21,14 +21,24 @@ export function checkedToday(entry, now, timeZone) {
   return !!entry?.lastSuccessAt && entry.lastSuccessDay === localDay(now, timeZone) && Date.parse(entry.lastSuccessAt) <= now && now - Date.parse(entry.lastSuccessAt) < 26 * HOUR;
 }
 // Events that must not be revived: postponed, canceled, TBA/unscheduled.
+// Checks both eventStatus and status fields; any matching token suppresses.
 export function isSuppressed(e) {
-  const status = String(e.eventStatus || e.status || '').toLowerCase();
-  return /postpon|cancel|tbd|tba|unscheduled/.test(status);
+  const candidates = [e.eventStatus, e.status].filter(Boolean).map(s => String(s).toLowerCase());
+  return candidates.some(s => /postpon|cancel|tbd|tba|unscheduled/.test(s));
+}
+// Occurrence key for matching tombstones to status-less rows (name + start).
+function occurrenceKey(e) {
+  return `${String(e.name || '').toLowerCase().trim()}|${e.eventStart || ''}`;
 }
 // Archived events still relevant now: not over, not suppressed, and starting within the horizon.
+// A status-less row is suppressed if any tombstone for the same occurrence exists.
 export function archivedEvents(entry, now, horizonHours) {
-  return (entry?.events || []).filter(e => {
-    if (isSuppressed(e)) return false;
+  const events = entry?.events || [];
+  const suppressedKeys = new Set(
+    events.filter(isSuppressed).map(occurrenceKey)
+  );
+  return events.filter(e => {
+    if (isSuppressed(e) || suppressedKeys.has(occurrenceKey(e))) return false;
     const start = Date.parse(e.eventStart), end = Date.parse(e.eventEnd);
     if (!Number.isFinite(start)) return false;
     if (Number.isFinite(end) && end > start ? end < now - 90 * 60_000 : start < now - 6 * HOUR) return false;
