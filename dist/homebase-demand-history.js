@@ -507,7 +507,10 @@
      dates cap at 0.08, three at 0.2, four at 0.32, five or more at 0.45. */
   const BANDS={calm:0,none:0,moderate:1,elevated:2,high:3,very_high:4};
   const LOCAL=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',hour:'numeric',minute:'numeric',hour12:false});
-  function local(date){const p=Object.fromEntries(LOCAL.formatToParts(date).map(x=>[x.type,x.value]));return{day:['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].indexOf(p.weekday),minute:(Number(p.hour)%24)*60+Number(p.minute)};}
+  // The same few minutes are asked about thousands of times per refresh.
+  const LOCAL_MEMO=new Map();
+  function local(date){const minute=Math.floor(+date/60000);let hit=LOCAL_MEMO.get(minute);if(!hit){hit=localParts(date);if(LOCAL_MEMO.size>5000)LOCAL_MEMO.clear();LOCAL_MEMO.set(minute,hit);}return hit;}
+  function localParts(date){const p=Object.fromEntries(LOCAL.formatToParts(date).map(x=>[x.type,x.value]));return{day:['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].indexOf(p.weekday),minute:(Number(p.hour)%24)*60+Number(p.minute)};}
   const weekday=d=>d>=1&&d<=5;
   // Full weight within 15 minutes of the observed time, fading to zero at 45.
   // Route planning (opts.route) looks wider: full weight within an hour, fading to
@@ -581,14 +584,15 @@
     let box=null;for(const item of row.area_observations||[])if(Number.isFinite(item.lat)&&Number.isFinite(item.lon)){const r=(Number(item.radiusKm)||1.6)/111;box=box?[Math.min(box[0],item.lat-r),Math.max(box[1],item.lat+r),Math.min(box[2],item.lon-r*1.4),Math.max(box[3],item.lon+r*1.4)]:[item.lat-r,item.lat+r,item.lon-r*1.4,item.lon+r*1.4];}
     f={capture,times,itemTimes,box,items:row.area_observations};ROW_FACTS.set(row,f);return f;
   }
-  // Spatial index: coordinate lookups read only records whose mapped areas touch the
-  // ~5 km cell around the point, so cost stays flat as history keeps growing.
-  const CELL=.05;let spatial=null,spatialRows=-1;
-  function rowsNear(point){
+  // Spatial index: a coordinate lookup reads only the observations whose own area touches
+  // the ~5 km cell around the point, so cost stays flat as history keeps growing.
+  const CELL=.05;let spatial=null,spatialRows=-1;const NOTHING=[];
+  function observationsNear(point){
     if(!spatial||spatialRows!==screenshotBenchmarks.length){spatial=new Map();spatialRows=screenshotBenchmarks.length;
-      for(const row of screenshotBenchmarks){if(!(row.area_observations||[]).length)continue;const b=rowFacts(row).box;if(!b)continue;
-        for(let a=Math.floor(b[0]/CELL);a<=Math.floor(b[1]/CELL);a++)for(let o=Math.floor(b[2]/CELL);o<=Math.floor(b[3]/CELL);o++){const k=a+':'+o;let list=spatial.get(k);if(!list)spatial.set(k,list=[]);list.push(row);}}}
-    return spatial.get(Math.floor(point[0]/CELL)+':'+Math.floor(point[1]/CELL))||[];
+      for(const row of screenshotBenchmarks)(row.area_observations||[]).forEach((item,index)=>{
+        if(!Number.isFinite(item.lat)||!Number.isFinite(item.lon))return;const r=(Number(item.radiusKm)||1.6)/111,entry={row,item,index};
+        for(let a=Math.floor((item.lat-r)/CELL);a<=Math.floor((item.lat+r)/CELL);a++)for(let o=Math.floor((item.lon-r*1.4)/CELL);o<=Math.floor((item.lon+r*1.4)/CELL);o++){const k=a+':'+o;let list=spatial.get(k);if(!list)spatial.set(k,list=[]);list.push(entry);}});}
+    return spatial.get(Math.floor(point[0]/CELL)+':'+Math.floor(point[1]/CELL))||NOTHING;
   }
   // Most records are from another hour. Which ones count at a given minute is worked out
   // once and shared by every place the map and the route ask about.
@@ -597,32 +601,38 @@
     if(hourRowsFor!==screenshotBenchmarks.length){HOUR_ROWS.clear();hourRowsFor=screenshotBenchmarks.length;}
     const key=targetLocal.day*1440+targetLocal.minute+(opts?.route?.5:0);let set=HOUR_ROWS.get(key);
     if(!set){
-      set=new Set();for(const row of screenshotBenchmarks){if(!(row.area_observations||[]).length)continue;const facts=rowFacts(row);if(Number.isFinite(facts.capture)&&facts.times.some(x=>timeWeight(x.local,targetLocal,opts)>0))set.add(row);}
+      set=new Map();for(const row of screenshotBenchmarks){if(!(row.area_observations||[]).length)continue;const facts=rowFacts(row);if(!Number.isFinite(facts.capture))continue;
+        let best=null;for(const x of facts.times){const w=timeWeight(x.local,targetLocal,opts);if(w>(best?best.tw:0))best={tw:w,stamp:x.t,dateKey:x.key};}
+        if(best&&Number.isFinite(best.stamp))set.set(row,best);}
       if(HOUR_ROWS.size>60)HOUR_ROWS.clear();HOUR_ROWS.set(key,set);
     }
     return set;
   }
+  // Observations near a point that count at this hour, for one app. The route asks this for
+  // well over a thousand places at twelve hours; most cells are empty at most hours.
+  function activeNear(point,active,recordType){
+    if(!active.cells)active.cells=new Map();
+    const key=recordType+Math.floor(point[0]/CELL)+':'+Math.floor(point[1]/CELL);let list=active.cells.get(key);
+    if(!list)active.cells.set(key,list=observationsNear(point).filter(e=>e.row.record_type===recordType&&active.has(e.row)));
+    return list;
+  }
+  const NEVER_SEEN=Object.freeze({distinctDates:0,observedDates:0,band:null,confidence:0,share:0,effectiveDates:0});
   function recurrenceForPlatform(matchItem,target,opts,recordType,point,rows){
-    const targetLocal=local(target),dates=new Map(),active=rowsAtHour(target,targetLocal,opts);
-    for(const row of rows||(point?rowsNear(point):screenshotBenchmarks)){
-      if(row.record_type!==recordType||!active.has(row))continue;
-      const facts=rowFacts(row);
-      // Coordinate lookups skip records with no mapped area near the point.
-      if(point&&(!facts.box||point[0]<facts.box[0]||point[0]>facts.box[1]||point[1]<facts.box[2]||point[1]>facts.box[3]))continue;
-      let stamp=NaN,tw=0,dateKey='';for(const x of facts.times){const w=timeWeight(x.local,targetLocal,opts);if(w>tw){tw=w;stamp=x.t;dateKey=x.key;}}
-      if(!tw||!Number.isFinite(stamp))continue;
-      const rowTw=tw,rowStamp=stamp,rowKey=dateKey;let index=-1;
-      for(const item of row.area_observations||[]){
-        index++;tw=rowTw;stamp=rowStamp;dateKey=rowKey;
-        const own=facts.itemTimes?.[index];
-        if(own&&own!==facts.times){tw=0;for(const x of own){const w=timeWeight(x.local,targetLocal,opts);if(w>tw){tw=w;stamp=x.t;dateKey=x.key;}}if(!tw)continue;}
-        const age=+target-stamp;if(age<0||age>MAX_AGE_MS)continue;
-        const proximity=matchItem(item);if(!(proximity>0)||!(item.band in BANDS))continue;
+    const targetLocal=local(target),active=rowsAtHour(target,targetLocal,opts),nearby=point?activeNear(point,active,recordType):null;
+    if(nearby&&!nearby.length)return NEVER_SEEN;
+    const dates=new Map();
+    const take=(row,item,index)=>{
+      const seen=row.record_type===recordType?active.get(row):undefined;if(!seen)return;
+      const proximity=matchItem(item);if(!(proximity>0)||!(item.band in BANDS))return;
+      let tw=seen.tw,stamp=seen.stamp,dateKey=seen.dateKey;{
+        const facts=rowFacts(row),own=facts.itemTimes?.[index];
+        if(own&&own!==facts.times){tw=0;for(const x of own){const w=timeWeight(x.local,targetLocal,opts);if(w>tw){tw=w;stamp=x.t;dateKey=x.key;}}if(!tw)return;}
+        const age=+target-stamp;if(age<0||age>MAX_AGE_MS)return;
         const calm=!(BANDS[item.band]>0);
         // A calm reading counts only when its view could show bonus labels; wide views hide them
         // (e.g. IMG_3607/3617/3624 show no labels while their close views show $4-$11).
         const calmWeight=!calm?1:item.calm_basis==='close_view'||item.calm_basis==='explicit_none'?1:item.calm_basis==='wide_view_unknown'?0:.5;
-        if(!calmWeight)continue;
+        if(!calmWeight)return;
         // Map shading without a readable dollar label shows activity, not bonus size: capped at 'elevated'.
         const shadingOnly=!calm&&row.record_type==='uber_reference'&&item.shown_usd==null&&item.surge_range_usd==null;
         // Records whose date is only estimated count at half weight. Relative-age alerts
@@ -635,7 +645,9 @@
         if(!old||weight>old.weight||weight===old.weight&&value>old.value)dates.set(key,{weight,value,band:item.band,stamp,usd:Math.max(Number.isFinite(usd)?usd:0,old?.usd||0)});
         else if(Number.isFinite(usd)&&usd>(old.usd||0))old.usd=usd;
       }
-    }
+    };
+    if(point)for(const near of nearby)take(near.row,near.item,near.index);
+    else for(const row of rows||screenshotBenchmarks)if(active.has(row))row.area_observations.forEach((item,index)=>take(row,item,index));
     const all=[...dates.values()].map(d=>({...d,recency:Math.exp(-effectiveAge(d.stamp,+target)/86400000/45)})),positive=all.filter(d=>d.value>0);
     if(!positive.length)return{distinctDates:0,observedDates:all.length,band:null,confidence:0,share:0,effectiveDates:0};
     const latest=positive.sort((a,b)=>b.stamp-a.stamp)[0];
@@ -683,28 +695,34 @@
     const lead=empower.confidence>uber.confidence?empower:uber;
     const result={distinctDates:Math.max(uber.distinctDates,empower.distinctDates),observedDates:uber.observedDates+empower.observedDates,band:lead.band,share:lead.share,usd:lead.usd||0,app:lead===empower?'empower':'uber',
       confidence:1-(1-uber.confidence)*(1-empower.confidence),platforms:{uber:uber.confidence,empower:empower.confidence}};
-    if(key){if(RECURRENCE_MEMO.size>20000)RECURRENCE_MEMO.clear();RECURRENCE_MEMO.set(key,result);}
+    if(key){if(RECURRENCE_MEMO.size>40000)RECURRENCE_MEMO.clear();RECURRENCE_MEMO.set(key,result);}
     return result;
   }
   const AREA_ALIASES=new Map();
+  function areaAliases(area){let list=AREA_ALIASES.get(area);if(!list)AREA_ALIASES.set(area,list=String(area||'').toLowerCase().split(/[\\/&,]+/).map(v=>v.replace(/[^a-z0-9]+/g,' ').trim()).filter(a=>a.length>=4));return list;}
   function nameMatcher(areaName){
     const name=String(areaName||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
     // Each stored place name is split and compared once per lookup, not once per record.
     const known=new Map();
-    return item=>{const area=item.area;let hit=known.get(area);if(hit===undefined){let aliases=AREA_ALIASES.get(area);if(!aliases)AREA_ALIASES.set(area,aliases=String(area||'').toLowerCase().split(/[\\/&,]+/).map(v=>v.replace(/[^a-z0-9]+/g,' ').trim()).filter(a=>a.length>=4));known.set(area,hit=aliases.some(a=>name.includes(a))?1:0);}return hit;};
+    return item=>{const area=item.area;let hit=known.get(area);if(hit===undefined)known.set(area,hit=areaAliases(area).some(a=>name.includes(a))?1:0);return hit;};
   }
-  // Records by stored place name, so a neighborhood lookup reads only its own records.
-  let byArea=null,byAreaRows=-1;
-  function rowsNamed(match){
-    if(!byArea||byAreaRows!==screenshotBenchmarks.length){byArea=new Map();byAreaRows=screenshotBenchmarks.length;screenshotBenchmarks.forEach((row,i)=>{for(const item of row.area_observations||[]){let set=byArea.get(item.area);if(!set)byArea.set(item.area,set=new Set());set.add(i);}});}
-    const hits=new Set();for(const [area,set] of byArea)if(match({area}))for(const i of set)hits.add(i);
-    return[...hits].sort((a,b)=>a-b).map(i=>screenshotBenchmarks[i]);
+  // Records by stored place name. Which records a mapped place's name matches never
+  // changes with the hour, so it is worked out once per name.
+  let aliasRows=null,aliasRowsFor=-1;const NAMED_ROWS=new Map();
+  function rowsNamed(areaName){
+    if(!aliasRows||aliasRowsFor!==screenshotBenchmarks.length){
+      aliasRows=new Map();aliasRowsFor=screenshotBenchmarks.length;NAMED_ROWS.clear();
+      for(const row of screenshotBenchmarks)for(const item of row.area_observations||[])for(const alias of areaAliases(item.area)){let list=aliasRows.get(alias);if(!list)aliasRows.set(alias,list=[]);if(list.at(-1)!==row)list.push(row);}
+    }
+    const name=String(areaName||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();let rows=NAMED_ROWS.get(name);
+    if(!rows){const hits=new Set();for(const [alias,list] of aliasRows)if(name.includes(alias))for(const row of list)hits.add(row);NAMED_ROWS.set(name,rows=[...hits]);}
+    return rows;
   }
   // Named Baltimore neighborhoods (older captures carry names only).
   function recurrenceFor(areaName,when,isBaltimore,opts){
     if(!isBaltimore)return{distinctDates:0,band:null,confidence:0};
-    const match=nameMatcher(areaName);
-    return recurrence(match,when,opts,'n:'+String(areaName||'').toLowerCase(),null,()=>rowsNamed(match));
+    const rows=rowsNamed(areaName);if(!rows.length)return{distinctDates:0,observedDates:0,band:null,share:0,confidence:0,platforms:{uber:0,empower:0}};
+    return recurrence(nameMatcher(areaName),when,opts,'n:'+String(areaName||'').toLowerCase(),null,()=>rows);
   }
   // Any location: captures that carry coordinates, within their area radius.
   function recurrenceAt(lat,lon,when,opts){
@@ -779,6 +797,12 @@
     }
     for(const p of patternSources(t))if(p.tags.historicalPrior>.05&&p.tags.typicalUsd>0)out.push({status:'usual',app:p.tags.patternApp,area:p.name.replace(/ recurring surge pattern$/,''),lat:p.lat,lon:p.lon,usd:p.tags.typicalUsd,dates:p.tags.patternDates,weight:Math.min(.45,p.tags.historicalPrior)*(1+Math.min(1,p.tags.typicalUsd/20))});
     return out.sort((a,b)=>b.weight-a.weight);
+  }
+  // The strongest usual surge at one moment within reach of the driver, or null. The map
+  // walks forward with it to name the next one when the current hour is quiet.
+  function usualSurgeAt(when,near,km=45){
+    let best=null;for(const p of patternSources(when)){if(!(p.tags.historicalPrior>.1&&p.tags.typicalUsd>=3)||near&&distanceKm(near,[p.lat,p.lon])>km)continue;if(!best||p.tags.historicalPrior>best.strength)best={area:p.name.replace(/ recurring surge pattern$/,''),lat:p.lat,lon:p.lon,usd:p.tags.typicalUsd,app:p.tags.patternApp,strength:p.tags.historicalPrior,at:+new Date(when)};}
+    return best;
   }
   // Newest reading on the map, so it can say how current the surge data is.
   function readingSummary(now=Date.now()){
@@ -987,5 +1011,5 @@
       out.push({name:w.name,lat:w.lat,lon:w.lon,cat:'event',tags:{holidayEvent:true,holiday:w.holiday,holidayStrength:+(w.weight*profile).toFixed(3),holidayRadiusKm:w.km,holidayStart:new Date(w.start).toISOString(),holidayEnd:new Date(w.end).toISOString(),note:w.note}});}
     return out;
   }
-  return{matchEvents,boostSources,holidaySources,holidayCalendar,boostOffers,linkEvents,observationRows:()=>screenshotBenchmarks.slice(),compare,eventPhase,context,html,adjustWeight,recurrenceFor,recurrenceAt,forecastFor,forecastAt,patternSources,recordObservation,rememberSignal,setPlatformView,platformView:()=>platformView,addDriverReadings,addSharedReadings,expandReadings,localToTime,surgeLabels,readingSummary,liveSources};
+  return{matchEvents,boostSources,holidaySources,holidayCalendar,boostOffers,linkEvents,observationRows:()=>screenshotBenchmarks.slice(),compare,eventPhase,context,html,adjustWeight,recurrenceFor,recurrenceAt,forecastFor,forecastAt,patternSources,recordObservation,rememberSignal,setPlatformView,platformView:()=>platformView,addDriverReadings,addSharedReadings,expandReadings,localToTime,surgeLabels,usualSurgeAt,readingSummary,liveSources};
 });

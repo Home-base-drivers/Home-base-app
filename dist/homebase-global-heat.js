@@ -1,10 +1,13 @@
 (function(root){
  'use strict';
- function create({load,center,zoom,nearHome,render,status,schedule=setTimeout,cancel=clearTimeout}){
+ function create({load,center,zoom,nearHome,render,moved=render,status,schedule=setTimeout,cancel=clearTimeout}){
   let timer=null,revision=0,cache=new Map(),active=null;
   async function refresh(){
    const request=++revision,point=center();
-   if(nearHome(point)){active=null;status('');render();return}
+   if(nearHome(point)){
+    // Panning around home changes no data. The heat layer already redrew itself for the
+    // move; drawing it a second time only made every pan feel slow.
+    const same=active===null;active=null;status('');if(same)moved();else render();return}
    if(zoom()<8){active=[];status('Zoom in closer to explore local demand heat');render();return}
    const key=point.map(n=>n.toFixed(2)).join(',')+':z'+Math.round(zoom());
    const cached=cache.get(key);

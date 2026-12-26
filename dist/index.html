@@ -163,7 +163,7 @@
     .surge-chip.recent{border-color:#b98bff;background:rgba(28,14,52,.92)}.surge-chip.recent span{color:#d9c4ff}
     .surge-chip.live{border-color:#fff;background:linear-gradient(160deg,#8b3dff,#5b1fd6);font-size:15px}.surge-chip.live span{color:#fff}
     #surgeStatus{position:absolute;z-index:700;top:112px;left:10px;max-width:min(270px,calc(100% - 90px));padding:6px 10px 7px;border-radius:11px;background:rgba(5,18,32,.92);border:1px solid rgba(255,200,61,.55);color:#dbe9f2;font:600 11px/1.3 system-ui,sans-serif;pointer-events:none}
-    #surgeStatus:empty{display:none}#surgeStatus b{display:block;color:#ffd257;font-size:11.5px;letter-spacing:.02em}#surgeStatus span{display:block}
+    #surgeStatus:empty{display:none}#surgeStatus strong{display:block;color:#fff;font-size:12.5px;font-weight:800;margin:1px 0}#surgeStatus b{display:block;color:#ffd257;font-size:11.5px;letter-spacing:.02em}#surgeStatus span{display:block}
     #surgeStatus.live{border-color:#a874ff}#surgeStatus.live b{color:#d3b4ff}
     #surgeStatus em{display:flex;align-items:center;gap:6px;margin-top:4px;font-style:normal;font-size:9.5px;color:#a9bdca}#surgeStatus em i{width:92px;height:6px;border-radius:4px;background:linear-gradient(90deg,#3ec449,#ffdc2a 38%,#ff921f 68%,#f73431)}
     @media(max-width:430px){.map-style-controls{padding-top:4px}.map-style-control{min-height:32px;font-size:.53rem}}
@@ -231,7 +231,7 @@
 <script src="baltimore-market.js?v=73"></script>
 <script src="homebase-metros.js?v=1"></script>
 <script src="homebase-heat.js?v=116"></script>
-<script src="homebase-global-heat.js?v=3"></script>
+<script src="homebase-global-heat.js?v=4"></script>
 <link rel="stylesheet" href="homebase-earnings.css?v=110">
 <link rel="stylesheet" href="homebase-growth.css?v=113">
 <script src="homebase-earnings.js?v=119"></script>
@@ -510,6 +510,11 @@ function renderDemandGrid(sources,index,when){
   }
   if(explored?.length)heatLayer.setData(demandAreas,selectedForecastTime,demandWeight,mergeDemandSources(demandAreaSources,explored));
   else heatLayer.setData(demandAreas,selectedForecastTime,demandWeight,demandAreaSources);
+  drawAreaLabels();
+}
+// Names and dollar labels only; the heat itself is not redrawn.
+function renderAreaLabels(){if(!heatAreaLayer)return;heatAreaLayer.clearLayers();renderSurgeLabels(selectedForecastTime);drawAreaLabels()}
+function drawAreaLabels(){
   const zoom=liveMap.getZoom(),visible=liveMap.getBounds(),occupied=[];
   demandAreas.forEach(area=>{
     const bounds=L.geoJSON(area.feature).getBounds(),center=bounds.getCenter(),name=area.name;
@@ -528,6 +533,17 @@ const surgeLabelLayer=L.layerGroup().addTo(liveMap),surgeStatus=document.createE
 surgeStatus.id='surgeStatus';surgeStatus.setAttribute('role','status');document.getElementById('app').append(surgeStatus);
 let surgeLabelCache={key:'',labels:[]};
 const surgeDollars=v=>'$'+(v>=10||Math.abs(v-Math.round(v))<.125?Math.round(v):(Math.round(v*4)/4).toFixed(2)),surgeAge=m=>m<1?'now':m<60?m+' min ago':Math.floor(m/60)+'h '+(m%60)+'m ago';
+// In a quiet hour, name the next usual surge instead of leaving the map to look broken.
+// Looks ahead half an hour at a time, one short step per timer, so nothing waits on it.
+let nextSurge={key:'',found:null,done:false};
+function findNextSurge(when){
+  const H=globalThis.HomeBaseDemandHistory;if(!H?.usualSurgeAt)return null;
+  const start=Math.floor(+when/1800000)*1800000,near=currentLocation||BALTIMORE_CENTER,key=start+'|'+H.platformView()+'|'+H.observationRows().length+'|'+near.map(v=>v.toFixed(1));
+  if(nextSurge.key===key)return nextSurge.found;
+  const job=nextSurge={key,found:null,done:false};let step=0;
+  const look=()=>{if(nextSurge!==job)return;const at=step?start+step*1800000:+when;job.found=H.usualSurgeAt(new Date(at),near);if(job.found||++step>36){job.done=true;if(job.found)renderSurgeLabels(selectedForecastTime);return;}setTimeout(look,40);};
+  setTimeout(look,40);return null;
+}
 function renderSurgeLabels(when){
   const H=globalThis.HomeBaseDemandHistory;if(!H?.surgeLabels||!when)return;
   const key=Math.floor(+when/60000)+'|'+H.platformView()+'|'+H.observationRows().length;
@@ -544,12 +560,13 @@ function renderSurgeLabels(when){
     L.marker([l.lat,l.lon],{pane:'markerPane',interactive:false,keyboard:false,zIndexOffset:l.status==='usual'?1000:1500,icon:L.divIcon({className:'',iconSize:[0,0],html:'<div class="surge-chip '+l.status+'" role="img" aria-label="'+safeText(app+' '+l.area+' '+(l.status==='usual'?'usually about ':'')+surgeDollars(l.usd)+(l.status==='usual'?' at this hour, seen on '+l.dates+' dates':' '+sub))+'"><b>'+text+'</b><i class="'+l.app+'">'+(l.app==='empower'?'E':'U')+'</i><span>'+sub+'</span></div>'})}).addTo(surgeLabelLayer);
   }
   const now=Math.abs(+when-Date.now())<900000,at=marketTime(when,{weekday:'short',hour:'numeric',minute:'2-digit'}),newest=surgeLabelCache.summary.newestAt,through=newest?new Date(newest).toLocaleDateString([],{month:'short',day:'numeric',timeZone:marketTimeZone||undefined}):'';
-  const head=shown.live?'LIVE SURGE'+(shown.usual?' + USUAL':''):shown.recent?'RECENT SURGE'+(shown.usual?' + USUAL':''):shown.usual?'USUAL SURGE · '+at:'NO USUAL SURGE HERE · '+at;
+  const head=shown.live?'LIVE SURGE'+(shown.usual?' + USUAL':''):shown.recent?'RECENT SURGE'+(shown.usual?' + USUAL':''):shown.usual?'USUAL SURGE · '+at:'QUIET HOUR · '+at;
   const line=(shown.live?shown.live+(shown.live===1?' surge':' surges')+' read in the last hour. ':now?'Nothing live right now. ':'Forecast for later. ')+(through?'Past surges through '+through+'.':'');
+  const next=shown.live||shown.usual?null:findNextSurge(when);
   // Sits under whichever top card the driver keeps on screen.
   const under=[...document.querySelectorAll('.brand,.conditions,.platforms,.hb-platform-bar')].map(el=>el.getBoundingClientRect()).filter(r=>r.height>0&&r.top<200).reduce((n,r)=>Math.max(n,r.bottom),0);if(under)surgeStatus.style.top=Math.round(under+8)+'px';
   surgeStatus.className=shown.live?'live':shown.recent?'recent':'usual';
-  surgeStatus.innerHTML='<b>'+safeText(head)+'</b><span>'+safeText(line)+'</span>'+(shown.usual||shown.live?'<em aria-hidden="true"><i></i>low to high</em>':'');
+  surgeStatus.innerHTML='<b>'+safeText(head)+'</b>'+(next?'<strong>'+safeText((Math.abs(next.at-when)<900000?'Usual surge now: ':'Next usual surge: ')+next.area+' ~'+surgeDollars(next.usd)+(Math.abs(next.at-when)<900000?'':', around '+marketTime(new Date(next.at),{...(next.at-when>43200000?{weekday:'short'}:{}),hour:'numeric',minute:'2-digit'})))+'</strong>':'')+'<span>'+safeText(line)+'</span>'+(shown.usual||shown.live?'<em aria-hidden="true"><i></i>low to high</em>':'');
 }
 const globalHeatStatus=document.createElement('div');
 globalHeatStatus.id='globalHeatStatus';globalHeatStatus.setAttribute('role','status');globalHeatStatus.hidden=true;
@@ -565,6 +582,7 @@ if(typeof HomeBaseGlobalHeat!=='undefined')globalHeatExplorer=HomeBaseGlobalHeat
  zoom:()=>liveMap.getZoom(),
  nearHome:point=>!!currentLocation&&distanceKm(point,currentLocation)<30,
  render:()=>renderDemandGrid(activeDemandSources,0,selectedForecastTime),
+ moved:()=>renderAreaLabels(),
  status:text=>{const c=liveMap.getCenter(),near=!!currentLocation&&distanceKm([c.lat,c.lng],currentLocation)<200;globalHeatStatus.textContent=near?'':text;globalHeatStatus.hidden=near||!text}
 });
 liveMap.on('moveend',()=>globalHeatExplorer?.changed());
@@ -604,7 +622,14 @@ function renderShiftMarkers(){shiftMarkers.forEach(m=>liveMap.removeLayer(m));sh
   const plan=(shiftPlan||[]).slice(0,routeStopLimit());plan.forEach((p,i)=>{if(!p.stop||p.stay)return;let run=1;while(plan[i+run]?.stay)run++;const on=i<=selected&&selected<i+run,html='<div class="shift-pin'+(on?' on':'')+'"><b>'+(i+1)+'</b><span>'+safeText(marketTime(p.when))+(run>1?' +'+(run-1)+'h':'')+'</span></div>',icon=L.divIcon({className:'',html,iconSize:[54,22],iconAnchor:[27,38]}),marker=L.marker([p.stop.lat,p.stop.lon],{icon,zIndexOffset:on?900:800,title:(i+1)+'. '+(p.stop.name||'Stop')}).addTo(liveMap);marker.on('click',()=>selectRouteHour(i));shiftMarkers.push(marker)});}
 function shiftRouteUrl(){const stops=shiftRouteStops().filter((s,i,a)=>!i||s.lat!==a[i-1].lat||s.lon!==a[i-1].lon).slice(0,10);if(!stops.length)return '';const pt=s=>s.lat+','+s.lon,last=stops.at(-1),via=stops.slice(0,-1).map(pt).join('|');return 'https://www.google.com/maps/dir/?api=1'+(currentLocation?'&origin='+currentLocation[0]+','+currentLocation[1]:'')+'&destination='+pt(last)+(via?'&waypoints='+encodeURIComponent(via):'')+'&travelmode=driving'}
 async function traceDestinationRoute(options){const request=++destinationRouteSerial,planned=shiftRouteStops(),ordered=planned.length>1?planned:routeOrderFromCurrent(options),points=[...(currentLocation?[currentLocation]:[]),...ordered.map(item=>[item.lat,item.lon])].filter((p,i,a)=>!i||p[0]!==a[i-1][0]||p[1]!==a[i-1][1]);renderShiftMarkers();if(points.length<2){routeStrokeLayers.forEach(layer=>liveMap.removeLayer(layer));routeLayers=routeLayers.filter(layer=>!routeStrokeLayers.includes(layer));routeStrokeLayers=[];return;}drawRoutePath(points);$('.route-source').textContent=planned.length>1?`12-hour route · ${shiftPlanTotals().stops} stop${shiftPlanTotals().stops===1?'':'s'} · ~${Math.round(shiftPlanTotals().miles)} mi driving`:`Selected-hour route · ${ordered.length} mapped stops`;try{const coordinates=points.map(([lat,lon])=>`${lon},${lat}`).join(';'),data=await fetchJSON(`https://router.project-osrm.org/route/v1/driving/${coordinates}?overview=full&geometries=geojson&steps=false`,9000),route=data.routes&&data.routes[0],path=route&&route.geometry&&route.geometry.coordinates.map(([lon,lat])=>[lat,lon]);if(request===destinationRouteSerial&&path&&path.length>2)drawRoutePath(path)}catch(e){}}
-function renderDestinationPoints(options){destinationMarkers.forEach(marker=>liveMap.removeLayer(marker));destinationMarkers=[];const destinations=options||[];destinations.forEach((s,i)=>{if(s.cat==='event'&&eventMapLayers.some(eventMarker=>{const point=eventMarker.getLatLng();return Math.abs(point.lat-s.lat)<.00001&&Math.abs(point.lng-s.lon)<.00001}))return;const reason=demandReason(s.cat,marketParts(s.when).hour),evidence=demandEvidence(s,s.when),color=s.cat==='event'?eventColor(s):(s.color||categoryColor(s.cat)),glyph=s.cat==='event'?eventIconSvg(s):mapIconSvg(s.cat),markerClass=s.cat==='event'?'event-map-icon':'location-pin',html='<div class="map-marker-wrap icon-only '+(s.cat==='event'?'event-point':'')+'" style="--marker:'+color+'"><div class="'+markerClass+'" role="img" aria-label="'+safeText(s.name)+'">'+glyph+'</div></div>',icon=L.divIcon({className:'',html,iconSize:[38,38],iconAnchor:[19,19],popupAnchor:[0,-19]}),popup=s.cat==='event'?eventPopupContent(s):'<div class="event-popup"><b>'+safeText(s.name.split(' · ')[0])+'</b><span>'+marketTime(s.when)+' · '+safeText(reason)+'</span><span>'+safeText(evidence)+'</span>'+(s.venue?'<span>'+safeText(s.venue)+'</span>':'')+'</div>',marker=L.marker([s.lat,s.lon],{icon,zIndexOffset:s.cat==='event'?700:500}).addTo(liveMap).bindPopup(popup,{className:'homebase-event-popup',maxWidth:260,autoPan:true});marker.on('click',()=>{selectedDestination=[s.lat,s.lon];$('#bestTime').textContent=marketTime(s.when);$('#bestRoute').textContent=(s.name||'Destination').split(' · ')[0];const details=evidence;show([s.cat==='event'?eventIcon(s.name):categoryIcon(s.cat),(s.name||'Destination').split(' · ')[0],details,'DESTINATION DETAILS · Open in Google Maps']);$('#bottomSheet').classList.remove('collapsed');$('#sheetToggle').textContent='⌄';$('#sheetToggle').setAttribute('aria-expanded','true');marker.openPopup()});destinationMarkers.push(marker)});traceDestinationRoute(destinations)}
+// Stop pins thin out where they would pile up and hide the heat under them; the best
+// stop in each cluster stays, every stop stays in the list, and zooming in brings them back.
+function thinDestinationPins(){
+  const kept=[],zoom=liveMap.getZoom();
+  destinationMarkers.forEach(marker=>{const p=liveMap.latLngToContainerPoint(marker.getLatLng()),hide=zoom<14&&kept.some(o=>Math.hypot(o.x-p.x,o.y-p.y)<72),el=marker.getElement?.();if(!hide)kept.push(p);if(el)el.style.display=hide?'none':'';});
+}
+liveMap.on('zoomend',thinDestinationPins);
+function renderDestinationPoints(options){destinationMarkers.forEach(marker=>liveMap.removeLayer(marker));destinationMarkers=[];const destinations=options||[];destinations.forEach((s,i)=>{if(s.cat==='event'&&eventMapLayers.some(eventMarker=>{const point=eventMarker.getLatLng();return Math.abs(point.lat-s.lat)<.00001&&Math.abs(point.lng-s.lon)<.00001}))return;const reason=demandReason(s.cat,marketParts(s.when).hour),evidence=demandEvidence(s,s.when),color=s.cat==='event'?eventColor(s):(s.color||categoryColor(s.cat)),glyph=s.cat==='event'?eventIconSvg(s):mapIconSvg(s.cat),markerClass=s.cat==='event'?'event-map-icon':'location-pin',html='<div class="map-marker-wrap icon-only '+(s.cat==='event'?'event-point':'')+'" style="--marker:'+color+'"><div class="'+markerClass+'" role="img" aria-label="'+safeText(s.name)+'">'+glyph+'</div></div>',icon=L.divIcon({className:'',html,iconSize:[38,38],iconAnchor:[19,19],popupAnchor:[0,-19]}),popup=s.cat==='event'?eventPopupContent(s):'<div class="event-popup"><b>'+safeText(s.name.split(' · ')[0])+'</b><span>'+marketTime(s.when)+' · '+safeText(reason)+'</span><span>'+safeText(evidence)+'</span>'+(s.venue?'<span>'+safeText(s.venue)+'</span>':'')+'</div>',marker=L.marker([s.lat,s.lon],{icon,zIndexOffset:s.cat==='event'?700:500}).addTo(liveMap).bindPopup(popup,{className:'homebase-event-popup',maxWidth:260,autoPan:true});marker.on('click',()=>{selectedDestination=[s.lat,s.lon];$('#bestTime').textContent=marketTime(s.when);$('#bestRoute').textContent=(s.name||'Destination').split(' · ')[0];const details=evidence;show([s.cat==='event'?eventIcon(s.name):categoryIcon(s.cat),(s.name||'Destination').split(' · ')[0],details,'DESTINATION DETAILS · Open in Google Maps']);$('#bottomSheet').classList.remove('collapsed');$('#sheetToggle').textContent='⌄';$('#sheetToggle').setAttribute('aria-expanded','true');marker.openPopup()});destinationMarkers.push(marker)});if(typeof thinDestinationPins==='function')thinDestinationPins();traceDestinationRoute(destinations)}
 function renderTimeButtons(stops,optionsByHour,start=forecastStartTime,selectedHour=0){
   const rows=[$('#timeRow'),$('#routeTimeRow')].filter(Boolean),hours=Array.from({length:12},(_,i)=>new Date(start.getTime()+i*3600000));
   for(const row of rows){row.innerHTML=hours.map((when,i)=>`<button style="--hour:${hourColor(when)}" data-hour="${i}" aria-pressed="${i===selectedHour}">${i===0?'NOW':marketTime(when,{hour:'numeric'})}</button>`).join('');
@@ -1317,9 +1342,11 @@ function buildRoute(venues,lat,lon,market,publicHeatSources=venues){
     return (named?.distinctDates||0)>(near?.distinctDates||0)?named:near;
   };
   // Recurring surge spots become route candidates themselves, not only heat.
+  let patternPlaces=null;
   const historyPatternStops=(when,lat,lon)=>{
     const H=globalThis.HomeBaseDemandHistory;if(!H?.observationRows||!H.recurrenceAt)return[];
-    try{const seen=new Map();for(const row of H.observationRows())for(const item of row.area_observations||[]){if(!Number.isFinite(item.lat)||!Number.isFinite(item.lon))continue;const key=item.lat.toFixed(3)+':'+item.lon.toFixed(3);if(!seen.has(key)&&distanceKm([lat,lon],[item.lat,item.lon])<=65)seen.set(key,item);}
+    try{const seen=patternPlaces||new Map();if(!patternPlaces)for(const row of H.observationRows())for(const item of row.area_observations||[]){if(!Number.isFinite(item.lat)||!Number.isFinite(item.lon))continue;const key=item.lat.toFixed(3)+':'+item.lon.toFixed(3);if(!seen.has(key)&&distanceKm([lat,lon],[item.lat,item.lon])<=65)seen.set(key,item);}
+      patternPlaces=seen; // the same places for all twelve hours
       const out=[];for(const item of seen.values()){const r=H.recurrenceAt(item.lat,item.lon,when,{route:true});if(r.share>0&&HomeBaseRoutePolicy.strongHistory(r))out.push({name:String(item.area||'Hot spot').split(' / ')[0],cat:'neighborhood',lat:item.lat,lon:item.lon,tags:{recurringPattern:true,patternDays:r.distinctDates,patternConfidence:r.confidence,historyBand:r.band,source:'Past surge history'}});}
       return out;}catch{return[]}
   };

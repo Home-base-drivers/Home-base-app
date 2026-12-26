@@ -336,6 +336,28 @@
     return (hash >>> 0) / 4294967295 * Math.PI;
   }
 
+  // The shape every source is painted with: two close, asymmetrical lobes, so heat keeps
+  // a geographic look without a bullseye. It is worked out once per lean (seven of them)
+  // and read from a table; computing three exponentials for every cell of every source
+  // took one to two seconds per pan on a phone.
+  const KERNEL_REACH=2.75,KERNEL_SIZE=111,KERNELS=[];
+  function kernelFor(lean){
+    let table=KERNELS[lean];if(table)return table;
+    table=KERNELS[lean]=new Float32Array(KERNEL_SIZE*KERNEL_SIZE);const skew=(lean-3)*.045,step=2*KERNEL_REACH/(KERNEL_SIZE-1);
+    for(let j=0;j<KERNEL_SIZE;j++)for(let i=0;i<KERNEL_SIZE;i++){
+      const rx=i*step-KERNEL_REACH,ry=j*step-KERNEL_REACH,primary=rx*rx+ry*ry;if(primary>KERNEL_REACH*KERNEL_REACH)continue;
+      const shoulderA=(rx-.48)**2/1.18+(ry+skew)**2/.82,shoulderB=(rx+.34)**2/.9+(ry-.3-skew)**2/1.12;
+      table[j*KERNEL_SIZE+i]=.66*Math.exp(-primary*.72)+.2*Math.exp(-shoulderA*1.05)+.14*Math.exp(-shoulderB*1.2);
+    }
+    return table;
+  }
+  // Hundreds of mapped places share one block and one surge history: the strongest in
+  // each ~400 m square speaks for it.
+  function thinHistory(list){
+    const best=new Map();for(const s of list){const k=Math.round(s.lat/.0036)+':'+Math.round(s.lon/.0046),old=best.get(k);if(!old||s.tags.historicalPrior>old.tags.historicalPrior)best.set(k,s);}
+    return[...best.values()];
+  }
+
   function createLayer(L) {
     if (!L || !L.Layer || typeof L.Layer.extend !== 'function') throw new Error('Leaflet must load before the Home Base heat layer.');
     const HeatLayer = L.Layer.extend({
@@ -523,9 +545,10 @@
         if (!Array.isArray(sourceData) || !sourceData.length) return;
         const zoomFactor = 1;
         const historyApi=globalThis.HomeBaseDemandHistory;
-        const history=historyApi?sourceData.filter(s=>!(s.tags&&(s.tags.providerSignal||s.tags.providerEvent||s.tags.liveEvent))).map(s=>{const strength=historicalPriorForSource(s,this._when,historyApi);return strength>0?{...s,eventStart:null,eventEnd:null,tags:{historicalPrior:strength}}:null;}).filter(Boolean):[];
+        const history=historyApi?sourceData.filter(s=>!(s.tags&&(s.tags.providerSignal||s.tags.providerEvent||s.tags.liveEvent))).map(s=>{const strength=historicalPriorForSource(s,this._when,historyApi);return strength>.012?{...s,eventStart:null,eventEnd:null,tags:{historicalPrior:strength}}:null;}).filter(Boolean):[];
         // Coordinate patterns render even where no mapped place sits under them.
-        if(historyApi?.patternSources)history.push(...historyApi.patternSources(this._when));
+        if(historyApi?.patternSources)history.push(...historyApi.patternSources(this._when).filter(s=>s.tags.historicalPrior>.012));
+        history.splice(0,history.length,...thinHistory(history));
         if(historyApi?.boostSources)history.push(...historyApi.boostSources(this._when));
         // The driver's own surge screenshots from the last hour (live layer).
         if(historyApi?.liveSources)history.push(...historyApi.liveSources(this._when));
@@ -563,7 +586,7 @@
             shade: sourceShade(strength),
             detailOpacity: evidence==='history' ? 1.06 : source.tags && (source.tags.confirmedBoost || source.tags.holidayEvent || source.tags.providerSignal || source.tags.providerEvent || source.tags.liveEvent) ? .76 :
               source.heatAreaType === 'label' ? .34 : source.heatAreaType === 'neighborhood' ? .78 : .68,
-            skew: ((index % 7) - 3) * .045
+            lean: index % 7
           };
         }).filter(Boolean);
         if (!sources.length) return;
@@ -602,34 +625,29 @@
           warpX[i]=(fractalNoise(wx*.4+31.7,wy*.4-12.4)-.5)*2*warpPx+(valueNoise(wx*1.4+5.5,wy*1.4+2.2)-.5)*.6*pxPerKm;warpY[i]=(fractalNoise(wx*.4-8.3,wy*.4+44.1)-.5)*2*warpPx+(valueNoise(wx*1.4-6.6,wy*1.4-1.9)-.5)*.6*pxPerKm;
           texture[i]=.86+.2*fractalNoise(wx*1.6+3.1,wy*1.6-7.7);}}
         sources.forEach(source => {
-          const radius = Math.max(source.rx, source.ry) * 3.1;
-          const left = Math.max(0, Math.floor((source.center.x - radius - gridLeft) / sample));
-          const right = Math.min(gridWidth - 1, Math.ceil((source.center.x + radius - gridLeft) / sample));
-          const top = Math.max(0, Math.floor((source.center.y - radius - gridTop) / sample));
-          const bottom = Math.min(gridHeight - 1, Math.ceil((source.center.y + radius - gridTop) / sample));
           const cos = Math.cos(source.angle), sin = Math.sin(source.angle);
+          // Tight box around the turned ellipse, with room for the free-form edge warp.
+          const reachX = KERNEL_REACH * Math.hypot(source.rx * cos, source.ry * sin) + warpPx, reachY = KERNEL_REACH * Math.hypot(source.rx * sin, source.ry * cos) + warpPx;
+          const left = Math.max(0, Math.floor((source.center.x - reachX - gridLeft) / sample));
+          const right = Math.min(gridWidth - 1, Math.ceil((source.center.x + reachX - gridLeft) / sample));
+          const top = Math.max(0, Math.floor((source.center.y - reachY - gridTop) / sample));
+          const bottom = Math.min(gridHeight - 1, Math.ceil((source.center.y + reachY - gridTop) / sample));
+          if (left > right || top > bottom) return;
+          const kernel = kernelFor(source.lean), scale = (KERNEL_SIZE - 1) / (2 * KERNEL_REACH), middle = (KERNEL_SIZE - 1) / 2 + .5;
+          const ax = cos / source.rx * scale, ay = sin / source.rx * scale, bx = -sin / source.ry * scale, by = cos / source.ry * scale;
           // Evidence flags are fixed per source; testing them per cell (with a new array
           // each time) made every zoom step stall on phones.
           const ev=source.evidence,isCurrent=ev==='event'||ev==='current'||ev==='surge'||ev==='activity',isHistory=ev==='history',isEventish=ev==='event'||ev==='activity',isSurge=ev==='surge',isModeled=ev==='modeled';
-          const limit2=source.influenceLimit*source.influenceLimit,strengthOpacity=source.strength*source.detailOpacity,skew=source.skew,shade=source.shade;
+          const limit2=source.influenceLimit*source.influenceLimit,strengthOpacity=source.strength*source.detailOpacity,shade=source.shade;
           for (let y = top; y <= bottom; y++) for (let x = left; x <= right; x++) {
             const cell = y * gridWidth + x;
             const px = gridLeft + (x + .5) * sample + warpX[cell], py = gridTop + (y + .5) * sample + warpY[cell];
             const dx = px - source.center.x, dy = py - source.center.y;
             if(dx*dx+dy*dy>limit2)continue;
-            const rx = (dx * cos + dy * sin) / source.rx, ry = (-dx * sin + dy * cos) / source.ry;
-            // Two close, asymmetrical lobes keep the interpolation geographic
-            // but avoid the artificial bullseye/ring effect of a single radial
-            // gradient. Real nearby venue points then overlap into block-scale
-            // shade changes across the same neighborhood.
-            const primary = rx * rx + ry * ry;
-            if (primary < 18) {
-              const shoulderA = (rx - .48) ** 2 / 1.18 + (ry + skew) ** 2 / .82;
-              const shoulderB = (rx + .34) ** 2 / .9 + (ry - .3 - skew) ** 2 / 1.12;
-              const profile =
-              .66 * Math.exp(-primary * .72) +
-              .2 * Math.exp(-shoulderA * 1.05) +
-              .14 * Math.exp(-shoulderB * 1.2);
+            const column = dx * ax + dy * ay + middle, line = dx * bx + dy * by + middle;
+            if (column < 0 || line < 0 || column >= KERNEL_SIZE || line >= KERNEL_SIZE) continue;
+            const profile = kernel[(line | 0) * KERNEL_SIZE + (column | 0)];
+            if (profile > 0) {
               const contribution = strengthOpacity * profile * texture[cell];
               const offset = cell;
               if(isCurrent&&profile>currentField[offset])currentField[offset]=profile;

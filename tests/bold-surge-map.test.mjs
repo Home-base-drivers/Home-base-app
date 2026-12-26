@@ -110,3 +110,23 @@ test('the phone stores only its own readings, not the built-in history',()=>{
  assert.deepEqual(JSON.parse(saved.homeBaseDemandBenchmarks).map(r=>r.id),['driver-log:x']);
  assert.ok(ctx.HomeBaseDemandHistory.observationRows().some(r=>r.id==='driver-log:x'));
 });
+
+test('a quiet Saturday morning names the next usual surge',()=>{
+ let t=Date.parse('2026-12-26T10:30:00-05:00'),found=null;for(let i=0;i<=36&&!found;i++)found=H.usualSurgeAt(new Date(t+i*1800000),[39.31,-76.62]);
+ assert.ok(found&&found.usd>=3&&found.at>t&&found.at-t<18*3600000,JSON.stringify(found));
+ assert.equal(H.usualSurgeAt(new Date('2026-12-26T10:30:00-05:00'),[39.31,-76.62]),null);
+ assert.match(html,/Next usual surge: /);
+});
+
+test('panning near home redraws the labels only, not the heat a second time',async()=>{
+ const G=require('../dist/homebase-global-heat.js');let home=true,renders=0,moves=0;
+ const e=G.create({load:async()=>[],center:()=>[39.3,-76.6],zoom:()=>12,nearHome:()=>home,render:()=>renders++,moved:()=>moves++,status(){}});
+ await e.refresh();await e.refresh();assert.deepEqual([renders,moves],[0,2]);
+ home=false;await e.refresh();const before=renders;home=true;await e.refresh();assert.equal(renders,before+1,'coming back home draws the heat again');
+});
+
+test('a full 12-hour route lookup over 1,500 places stays quick as history grows',()=>{
+ const start=performance.now(),base=Date.parse('2026-12-28T07:45:00-05:00');
+ for(let h=0;h<12;h++)for(let i=0;i<1500;i++)H.recurrenceAt(39.1+(i%50)*.01,-76.9+Math.floor(i/50)*.02,new Date(base+h*3600000),{route:true});
+ assert.ok(performance.now()-start<2500,`${Math.round(performance.now()-start)} ms`);
+});
