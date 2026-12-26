@@ -89,7 +89,7 @@ unlimited values) and are enforced by the dispatch function before every Claude 
 |---|---|---:|---:|---:|---:|---|
 | Free | $0 | 10 | 150 | 2 | 1 | phone voice, Claude answers |
 | Plus | $19.99 | 50 | 800 | 10 | 2 | phone voice, Claude answers |
-| Pro | $39.99 | 120 | 1,200 | 30 | 3 | GPT voices + 260 GPT Live min |
+| Pro | $39.99 | 120 | 1,200 | 100 | 3 | GPT voices + 260 GPT Live min |
 
 - All Free accounts together are capped at `pool_daily_messages` (1,500) a day.
 - Everyday answers use `CLAUDE_CHAT_MODEL` (default `claude-haiku-5-5`); only photos/screenshots use

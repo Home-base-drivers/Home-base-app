@@ -9,7 +9,7 @@
  const PLANS=[
   {id:'free',name:'Free',price:'$0',features:['Home Base AI (Claude) answers by text or voice: 10 messages a day, 150 a month','Answers spoken in your phone\'s voice','2 screenshot readings a day by AI, unlimited on the phone','Offline answers, heat map, 12-hour route, events, safety alerts']},
   {id:'plus',name:'Plus',price:'$19.99/mo',features:['Everything in Free','50 Home Base AI messages a day, 800 a month','10 screenshot readings a day, more web lookups','Answers spoken in your phone\'s voice']},
-  {id:'pro',name:'Pro',price:'$39.99/mo',features:['Everything in Plus','120 messages a day, 1,200 a month; 30 screenshots a day','GPT voices and 260 GPT Live dispatcher minutes a month','For drivers who talk to dispatch all shift']}
+  {id:'pro',name:'Pro',price:'$39.99/mo',features:['Everything in Plus','120 messages a day, 1,200 a month; 100 screenshots a day','GPT voices and 260 GPT Live dispatcher minutes a month','For drivers who talk to dispatch all shift']}
  ];
 
  let status=null,busy=false,message='';

@@ -1,6 +1,6 @@
 import {failureDetails} from './errors.mjs';
 // Shared foreground dispatch endpoint. Auth is checked before reading private driver data.
-export function makeDispatchHandler({engine,authenticate,loadState,loadTrips,parseLanguage,translateLanguage,synthesizeVoice,createLiveSession,agent,loadAgentAnswer=null,surgeReader=null,entitlements=null,reportFailure=details=>console.error(JSON.stringify({event:'homebase_dispatch_failure',...details}))}) {
+export function makeDispatchHandler({engine,authenticate,loadState,loadTrips,parseLanguage,translateLanguage,synthesizeVoice,createLiveSession,agent,loadAgentAnswer=null,surgeReader=null,screenshotReader=null,entitlements=null,reportFailure=details=>console.error(JSON.stringify({event:'homebase_dispatch_failure',...details}))}) {
  const headers={'Content-Type':'application/json','Access-Control-Allow-Origin':'https://home-base-drivers.github.io','Access-Control-Allow-Headers':'authorization,apikey,content-type,x-client-info','Access-Control-Allow-Methods':'POST,OPTIONS'};
  const response=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{...headers,'Cache-Control':'no-store'}});
  const failure=(error,operation)=>{const details=failureDetails(error),requestId=globalThis.crypto?.randomUUID?.()||'unavailable';reportFailure({operation,request_id:requestId,...details});const status=PAYWALL.has(details.code)?402:['ai_not_configured','ai_no_credit'].includes(details.code)?503:details.code==='ai_timeout'?504:details.code==='ai_provider_error'?502:400;return response({error:error?.message||'Home Base AI is unavailable.',...details,request_id:requestId},status)};
@@ -44,11 +44,15 @@ export function makeDispatchHandler({engine,authenticate,loadState,loadTrips,par
     if(!entitlements)return response({open:false});const id=String(payload.voiceSessionId||'');if(!/^[0-9a-f-]{36}$/i.test(id))return response({error:'Unknown voice session'},400);
     return response(payload.operation==='live-end'?await entitlements.end(id,['ended','idle','cap','failed','background'].includes(payload.reason)?payload.reason:'ended'):await entitlements.heartbeat(id));
    }
+   // One driving screenshot to read and hand back (task on the agent operation, so the phone waits
+   // as long as it does for an answer). Counted as one AI message and one screenshot reading.
+   const shot=payload.operation==='agent'&&payload.task==='read-screenshot';if(shot)operation='shot-read';
+   if(shot&&!screenshotReader)return response({error:'Screenshot reading is not set up.',code:'ai_not_configured'},503);
    let usage=null;
    if(entitlements&&METERED.has(payload.operation)){
     if(payload.operation==='voice'){const allowance=await entitlements.allowance();if(allowance?.plan!=='pro')throw planError(Error('plan_required'));}
-    const image=payload.operation==='surge-read'||['agent','chat'].includes(payload.operation)&&Array.isArray(payload.attachments)&&payload.attachments.length>0;
-    try{usage=await entitlements.claim(user.id,payload.operation,image);}catch(e){throw planError(e);}
+    const image=shot||payload.operation==='surge-read'||['agent','chat'].includes(payload.operation)&&Array.isArray(payload.attachments)&&payload.attachments.length>0;
+    try{usage=await entitlements.claim(user.id,operation,image);}catch(e){throw planError(e);}
    }
    const metered=async fn=>{try{return await fn();}catch(e){if(usage?.usage_id&&refusedByProvider(e))await entitlements.release(usage.usage_id,user.id).catch(()=>{});throw e;}};
    if(payload.operation==='live-session'){
@@ -68,6 +72,7 @@ export function makeDispatchHandler({engine,authenticate,loadState,loadTrips,par
     // Keep the actual media type in a dedicated header so the browser can still identify the audio.
     return new Response(result.audio,{status:200,headers:{...headers,'Content-Type':'application/octet-stream','Cache-Control':'no-store','X-HomeBase-Voice':'ai','X-HomeBase-Audio-Type':result.contentType||'audio/mpeg'}});
    }
+   if(shot)return response({reading:await metered(()=>screenshotReader({image:payload.attachments?.[0]?.dataUrl,market:payload.market}))});
    if(payload.operation==='surge-read'){if(!surgeReader)return response({error:'Screenshot reading is not set up.',code:'ai_not_configured'},503);return response(await metered(()=>surgeReader({image:payload.image,market:payload.market,hint:payload.hint})));}
    if(payload.operation==='translate'){if(!translateLanguage)return response({translated:false,provider:'not_configured'});return response(await metered(()=>translateLanguage(payload.text,payload.locale)));}
    if(payload.operation==='agent'||payload.operation==='agent-result'||payload.operation==='chat'){if(agent){try{return response(await metered(()=>agent({webSearches:usage?usage.web_searches:undefined,userId:user.id,utterance:typeof payload.utterance==='string'?payload.utterance:'',context:payload.context||{},conversationId:String(payload.conversationId||'default').slice(0,120),clientRequestId:typeof payload.clientRequestId==='string'&&/^[a-f0-9-]{36}$/i.test(payload.clientRequestId)?payload.clientRequestId:undefined,capabilities:payload.capabilities||[],actionResults:payload.actionResults||[],channel:payload.channel==='chat'?'chat':'voice',attachments:payload.attachments||[]})));}catch(e){return failure(e,payload.operation);}}const language=parseLanguage?await metered(()=>parseLanguage(payload.utterance,payload.locale,payload.context)):{command:engine.parseCommand(payload.utterance),provider:'not_configured',execution:'advisory'};return response(language);}

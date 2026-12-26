@@ -47,7 +47,9 @@
  }
 
  const SUGGESTIONS=['Brief me for today','$14 for 9 miles, 20 minutes — worth it?','How was my week?','Should I keep driving?'];
- let pending=false,attachment=null,lastFailed=null;
+ let pending=false,attachment=null,attachedFile=null,lastFailed=null;
+ // "Log this" with a photo files it to the driver's records instead of only talking about it.
+ const LOG_IT=/\b(log|save|record|file|add|import|upload|registra|guarda)\b/i;
 
  function install(){
   const panel=document.getElementById('hbChatPanel');if(!panel||panel.querySelector('#hbChatComposer'))return!!panel;
@@ -55,7 +57,7 @@
   const title=panel.querySelector('.hb-chat-head b');if(title)title.textContent='Home Base AI';
   const close=panel.querySelector('#hbChatClose');if(close)close.setAttribute('aria-label','Close Home Base AI chat');
   const form=document.createElement('form');form.id='hbChatComposer';form.className='hb-chat-composer';form.setAttribute('autocomplete','off');
-  form.innerHTML='<div class="hb-chat-engine" role="group" aria-label="Which Home Base AI answers"><button type="button" data-engine="plus">Home Base AI</button><button type="button" data-engine="builtin">Offline</button></div><div class="hb-plan-line" id="hbPlanLine" hidden><span id="hbPlanText"></span><select id="hbVoiceMode" aria-label="How voice works"><option value="hybrid">Voice: phone + GPT (saves minutes)</option><option value="live">Voice: GPT Live</option></select></div><div class="hb-chat-notice" id="hbChatNotice" role="status" aria-live="polite" hidden></div><div class="hb-chat-attachment" id="hbChatAttachment" hidden><img alt="Attached photo"><button type="button" aria-label="Remove photo">×</button></div><div class="hb-chat-row"><label class="hb-chat-attach" aria-label="Attach a photo or screenshot"><input type="file" accept="image/*" id="hbChatFile" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.5 12.6 21a5.5 5.5 0 0 1-7.8-7.8l9-9a3.7 3.7 0 0 1 5.2 5.2l-9 9a1.8 1.8 0 0 1-2.6-2.6l8.3-8.3"/></svg></label><textarea id="hbChatInput" rows="1" placeholder="Message Home Base AI" aria-label="Message Home Base AI" enterkeyhint="send"></textarea><button type="submit" id="hbChatSend" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button></div>';
+  form.innerHTML='<div class="hb-chat-engine" role="group" aria-label="Which Home Base AI answers"><button type="button" data-engine="plus">Home Base AI</button><button type="button" data-engine="builtin">Offline</button></div><div class="hb-plan-line" id="hbPlanLine" hidden><span id="hbPlanText"></span><select id="hbVoiceMode" aria-label="How voice works"><option value="hybrid">Voice: phone + GPT (saves minutes)</option><option value="live">Voice: GPT Live</option></select></div><div class="hb-chat-notice" id="hbChatNotice" role="status" aria-live="polite" hidden></div><div class="hb-chat-attachment" id="hbChatAttachment" hidden><img alt="Attached photo"><button type="button" aria-label="Remove photo">×</button></div><div class="hb-chat-row"><label class="hb-chat-attach" aria-label="Attach a photo or screenshot"><input type="file" accept="image/*" id="hbChatFile" multiple hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.5 12.6 21a5.5 5.5 0 0 1-7.8-7.8l9-9a3.7 3.7 0 0 1 5.2 5.2l-9 9a1.8 1.8 0 0 1-2.6-2.6l8.3-8.3"/></svg></label><textarea id="hbChatInput" rows="1" placeholder="Message Home Base AI" aria-label="Message Home Base AI" enterkeyhint="send"></textarea><button type="submit" id="hbChatSend" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button></div>';
   panel.append(form);
   const input=form.querySelector('#hbChatInput'),send=form.querySelector('#hbChatSend'),file=form.querySelector('#hbChatFile'),chip=form.querySelector('#hbChatAttachment'),notice=form.querySelector('#hbChatNotice');
   const grow=()=>{input.style.height='auto';input.style.height=Math.min(input.scrollHeight,160)+'px';send.disabled=pending||(!input.value.trim()&&!attachment)};
@@ -63,8 +65,8 @@
   // The keyboard's Send key sends on phones too (it used to add a new line, which looked stuck).
   input.addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();form.requestSubmit()}});
   input.addEventListener('focus',()=>{if(window.HomeBaseCopilot?.voiceActive?.())window.HomeBaseCopilot.stopConversation?.('Voice paused while you type.')});
-  file.addEventListener('change',async()=>{const picked=file.files?.[0];file.value='';if(!picked)return;try{attachment=await shrinkImage(picked);chip.querySelector('img').src=attachment;chip.hidden=false;showNotice('')}catch(error){showNotice(error.message||'That photo could not be attached.')}grow()});
-  chip.querySelector('button').addEventListener('click',()=>{attachment=null;chip.hidden=true;grow()});
+  file.addEventListener('change',async()=>{const all=[...(file.files||[])],picked=all[0];file.value='';if(!picked)return;if(all.length>1&&window.HomeBaseShots?.add){logShots(all);return}attachedFile=picked;try{attachment=await shrinkImage(picked);chip.querySelector('img').src=attachment;chip.hidden=false;showNotice('')}catch(error){showNotice(error.message||'That photo could not be attached.')}grow()});
+  chip.querySelector('button').addEventListener('click',()=>{attachment=null;attachedFile=null;chip.hidden=true;grow()});
   form.addEventListener('submit',event=>{event.preventDefault();submit(input.value)});
   const engines=form.querySelectorAll('[data-engine]'),internal=()=>window.HomeBaseInternalAI;
   const showEngine=()=>{const plan=internal()?.plan?.()||'builtin';engines.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.engine===plan)));input.placeholder=plan==='plus'?'Message Home Base AI':'Message Home Base AI (offline answers)';};
@@ -89,8 +91,16 @@
    return r.answer+(ai.plan()==='builtin'&&!signedOut?'\n\n_Offline answer from this phone. Tap **Home Base AI** above to talk with the AI (Offline resets tomorrow)._':!r.handled?'\n\nSwitch to **Home Base AI** above for open conversation.':'');
   }
   function showNotice(text,retry=false){const signIn=/sign in/i.test(text||''),plans=/Home Base Plus|minutes are used/i.test(text||'');notice.hidden=!text;notice.innerHTML=text?esc(text)+(plans?' <button type="button" data-chat-plans>See plans</button>':signIn?' <button type="button" data-chat-signin>Sign in</button>':retry?' <button type="button" data-chat-retry>Retry</button>':''):'';notice.querySelector('[data-chat-plans]')?.addEventListener('click',()=>window.HomeBasePlans?.open?.());notice.querySelector('[data-chat-signin]')?.addEventListener('click',()=>{document.getElementById('hbChatClose')?.click();document.getElementById('navProfile')?.click()});notice.querySelector('[data-chat-retry]')?.addEventListener('click',()=>{if(lastFailed)submit(lastFailed.text,lastFailed.photo,true)})}
+  // Driving screenshots: read, check for duplicates, let the driver look, then file.
+  async function logShots(files,said='Add '+files.length+' driving screenshot'+(files.length===1?'':'s')){
+   if(pending)return;pending=true;window.HomeBaseShell?.logChat?.('user',said,{photo:true});render();grow();
+   try{const text=await window.HomeBaseShots.add(files,{status:showNotice});showNotice('');window.HomeBaseShell?.logChat?.('assistant',text||'Nothing was saved.');}
+   catch(error){showNotice(error?.message||'Those screenshots could not be read.');}
+   finally{pending=false;internal()?.refreshEntitlement?.().then(showPlan).catch(()=>{});render();grow();}
+  }
   async function submit(raw,photo=attachment,isRetry=false){
    const text=String(raw||'').trim();if(pending||(!text&&!photo))return;
+   if(photo&&photo===attachment&&attachedFile&&LOG_IT.test(text)&&window.HomeBaseShots?.add&&internal()?.plan?.()==='plus'){const one=attachedFile;input.value='';attachment=null;attachedFile=null;chip.hidden=true;return logShots([one],text)}
    const agent=window.HomeBaseAgentClient,usePlus=window.HomeBaseInternalAI?.plan?.()==='plus';if(usePlus&&!agent){showNotice('Home Base AI is still loading. Try again in a moment.');return}
    // Mark busy before any network step so a slow sign-in check shows progress, and
    // always release the lock (finally) so one stuck request can't silence the chat.
@@ -98,7 +108,7 @@
    try{if(usePlus&&!await agent.signedIn()){pending=false;showNotice('Sign in to talk with Home Base AI, or switch to Offline. Open Profile to sign in.');return}}catch(error){pending=false;showNotice(agent?.describeError?.(error)||'Home Base AI could not answer. Try again.',true);lastFailed={text,photo};render();return}
    showNotice('');
    if(!isRetry)window.HomeBaseShell?.logChat?.('user',text||'(photo)',photo?{photo:true}:undefined);
-   input.value='';attachment=null;chip.hidden=true;grow();render();
+   input.value='';attachment=null;attachedFile=null;chip.hidden=true;grow();render();
    try{
     let answer='';
     if(!usePlus){answer=await builtinReply(text,photo);}
