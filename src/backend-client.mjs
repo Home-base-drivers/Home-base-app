@@ -331,6 +331,22 @@ export function createHomeBaseBackend(client, options = {}) {
       if (new Set(records.map(r => r.fill_id)).size !== records.length) throw new TypeError('Duplicate fill IDs within this import.');
       return result(await client.from('fuel_fills').upsert(records, { onConflict: 'user_id,fill_id' }).select('fill_id'));
     },
+    // Weekly report email: off until the driver turns it on. Only the server saves reports.
+    async weeklyReportPrefs() {
+      const me = await user();
+      return result(await client.from('weekly_report_prefs').select('email_opt_in,timezone,updated_at').eq('user_id', me.id).maybeSingle())
+        || { email_opt_in: false, timezone: 'America/New_York', updated_at: null };
+    },
+    async setWeeklyReportEmail(optIn, timezone = 'America/New_York') {
+      await user();
+      if (typeof optIn !== 'boolean') throw new TypeError('Choose whether to get the weekly email.');
+      return result(await client.rpc('set_weekly_report_email', { p_opt_in: optIn, p_timezone: timezone }));
+    },
+    async listWeeklyReports({ limit = 12 } = {}) {
+      const me = await user();
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 52) throw new TypeError('Invalid report count.');
+      return result(await client.from('weekly_driver_reports').select('week_start,report,built_at,emailed_at').eq('user_id', me.id).order('week_start', { ascending: false }).limit(limit));
+    },
     async listFuelFills() {
       const me = await user();
       const rows = [];
@@ -474,9 +490,9 @@ export function createHomeBaseBackend(client, options = {}) {
     async dataInventory() {
       const me = await user();
       const output = {};
-      for (const table of ['privacy_preferences','consent_receipts','usage_events','model_predictions','shift_observations','subscriptions','driver_dispatch_state','dispatch_recommendations','trip_rows','user_calendar_sources','user_calendar_areas','fuel_fills']) {
+      for (const table of ['privacy_preferences','consent_receipts','usage_events','model_predictions','shift_observations','subscriptions','driver_dispatch_state','dispatch_recommendations','trip_rows','user_calendar_sources','user_calendar_areas','fuel_fills','weekly_report_prefs','weekly_driver_reports']) {
         const rows = [];
-        const order = {consent_receipts:'receipt_id',usage_events:'event_id',model_predictions:'prediction_id',shift_observations:'observation_id',dispatch_recommendations:'recommendation_id',trip_rows:'id',user_calendar_sources:'url',user_calendar_areas:'lat',fuel_fills:'fill_id'}[table] || 'user_id';
+        const order = {consent_receipts:'receipt_id',usage_events:'event_id',model_predictions:'prediction_id',shift_observations:'observation_id',dispatch_recommendations:'recommendation_id',trip_rows:'id',user_calendar_sources:'url',user_calendar_areas:'lat',fuel_fills:'fill_id',weekly_driver_reports:'week_start'}[table] || 'user_id';
         for (let offset = 0; ; offset += 500) {
           const page = result(await client.from(table).select('*').eq('user_id', me.id).order(order).range(offset, offset + 499));
           rows.push(...page);
