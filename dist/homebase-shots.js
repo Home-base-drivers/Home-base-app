@@ -414,9 +414,10 @@
  function mount(rootEl){
   if(!rootEl||rootEl.querySelector('#hbShots'))return;
   const s=document.createElement('section'),st=window.HomeBaseInternalAI?.planStatus?.(),left=st&&Number.isFinite(Number(st.daily_images))?Math.max(0,Number(st.daily_images)-(Number(st.images_today)||0)):null;s.id='hbShots';s.className='workspace-section';
-  s.innerHTML='<h3>ADD DRIVING SCREENSHOTS</h3><p class="earnings-data-note">Choose up to '+MAX_FILES+' at once: Uber day, week and trip screens, Empower days and rides, surge maps and alerts, gas receipts and odometer photos. Home Base AI reads them, skips what you already saved, and shows you the list before anything is filed to your own records. The pictures are not kept.'+(left!==null?' '+plural(left,'AI reading')+' left today.':'')+'</p>'+
+  s.innerHTML='<h3>ADD DRIVING SCREENSHOTS</h3><p class="earnings-data-note">Choose up to '+MAX_FILES+' at once: Uber, Empower, surge maps, gas receipts and odometer photos. Home Base AI skips what you already saved and shows you the list before filing anything. The pictures are not kept.'+(left!==null?' '+plural(left,'AI reading')+' left today.':'')+'</p>'+
    '<label class="csv-upload"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5M4 15v5h16v-5"/></svg><div><b>Add driving screenshots</b><span>Uber · Empower · Lyft · gas · odometer</span></div><em>CHOOSE</em><input id="hbShotsInput" type="file" accept="image/*" multiple></label><p class="earnings-data-note" id="hbShotsStatus" role="status" aria-live="polite"></p>';
-  const anchor=rootEl.querySelector('#hbScreenshotTrips');if(anchor)anchor.before(s);else rootEl.append(s);
+  // First thing on Earnings: it is what a driver does after a shift, and the screen below is long.
+  const anchor=rootEl.querySelector('#hbWeeklyReport'),hero=rootEl.querySelector('.dashboard-hero');if(anchor)anchor.before(s);else if(hero)hero.after(s);else rootEl.prepend(s);
   const line=s.querySelector('#hbShotsStatus');
   s.querySelector('#hbShotsInput').onchange=async e=>{const files=[...(e.target.files||[])];e.target.value='';if(!files.length)return;if(busy){line.textContent='Still working on the last batch.';return;}
    try{const text=await add(files,{status:t=>line.textContent=t});if(text&&typeof window.renderEarningsPanel==='function'){window.renderEarningsPanel(text);const again=document.getElementById('hbShotsStatus');if(again)again.textContent=text;}}catch(error){line.textContent=error.message||'Those screenshots could not be read.';}};
