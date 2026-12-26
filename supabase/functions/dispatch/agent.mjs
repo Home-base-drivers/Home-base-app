@@ -1,4 +1,5 @@
 import {providerFailure,failureDetails} from './errors.mjs';
+import {RECORDS_TOOL,RECORD_ROUNDS,makeRecordLookup,recordSnapshot} from './records.mjs';
 import {callClaude,claudeJson,claudeMessages,claudeTools,claudeImage,textOf,sourcesOf,toolCalls,WEB_SEARCH} from './claude.mjs';
 const PROJECT_KNOWLEDGE=`
 HOME BASE PRODUCT BRAIN
@@ -129,7 +130,7 @@ function cleanAttachments(attachments){
 }
 function errorWithCode(message,code){return Object.assign(new Error(message),{code})}
 
-export function makeHomeBaseAgent({provider='openai',apiKey,model='gpt-6-luna',visionModel,fastModel,fetchImpl=fetch,loadMemory,loadTurns,saveTurn,upsertMemories,forgetMemories=async()=>{},loadForecast=async()=>null,background=null,noteLearning=async()=>{},reportLearning=outcome=>(outcome.status==='failed'?console.error:console.log)(JSON.stringify({event:'homebase_memory_learning',...outcome})),timeoutMs=60000}={}){
+export function makeHomeBaseAgent({provider='openai',apiKey,model='gpt-6-luna',visionModel,fastModel,fetchImpl=fetch,loadMemory,loadTurns,saveTurn,upsertMemories,forgetMemories=async()=>{},loadForecast=async()=>null,loadRecords=null,background=null,noteLearning=async()=>{},reportLearning=outcome=>(outcome.status==='failed'?console.error:console.log)(JSON.stringify({event:'homebase_memory_learning',...outcome})),timeoutMs=60000}={}){
  // Cost bounds per message (we pay per message): recent history only, compact
  // context, short replies, and the plan's web-search allowance.
  return async({userId,utterance,context={},conversationId='default',capabilities=[],actionResults=[],channel='voice',attachments=[],webSearches,clientRequestId}={})=>{
@@ -142,6 +143,9 @@ export function makeHomeBaseAgent({provider='openai',apiKey,model='gpt-6-luna',v
   const [memories,turns,forecast]=await Promise.all([loadMemory(userId),loadTurns(userId,conversationId),Promise.resolve().then(()=>loadForecast(context?.location)).catch(()=>null)]);
   const state=compactState(context);if(forecast)state.forecast=forecast;
   const clock=localNow(forecast?.timezone||context?.tz);
+  // The driver's saved records: a short summary every time, exact lookups when a question needs them.
+  const load=typeof loadRecords==='function'&&provider==='anthropic'?(what,range)=>loadRecords(userId,what,range):null;
+  const logged=load?await recordSnapshot({load,timeZone:clock.timeZone}).catch(()=>null):null;
   const instructions=`You are Home Base Copilot, a persistent learning AI dispatcher and a full general-purpose assistant. You are the primary intelligence, not a command parser. Use the project brain below as durable product knowledge.
 
 ${PROJECT_KNOWLEDGE}
@@ -156,7 +160,10 @@ CURRENT LOCAL TIME FOR THE DRIVER: ${clock.text} (${clock.timeZone})
 
 CURRENT HOME BASE STATE:
 ${safe(state,12000)}
-
+${load?`
+THE DRIVER'S SAVED RECORDS (their own account, exact):
+${logged?safe(logged,2500):'(summary unavailable right now; use my_records)'}
+`:''}
 Behavior:
 - Hold a real back-and-forth conversation. Use the earlier turns in this conversation; resolve "it", "there", "that one" from them. Ask a short follow-up question only when you truly cannot answer.
 - Answer the driver's actual question, whatever the topic. Never respond with a canned command menu merely because wording is unfamiliar.
@@ -166,7 +173,9 @@ Behavior:
 - If the driver attaches a photo (for example a driver-app screenshot), read it carefully and use what it shows; say plainly if something is unreadable.
 - Never present a prediction as live platform data.
 - Do not fabricate demand, surge, earnings, events, traffic, weather, airport conditions, or platform capabilities.
-- Weather: CURRENT HOME BASE STATE.forecast is the live hourly and daily forecast for the driver's location (Open-Meteo). Answer weather questions from it with real numbers (high and low, rain chance and timing, feels-like, wind) in the driver's local time, and say it comes from Open-Meteo. Use web search for weather only when forecast is missing.
+${load?`- Money, hours, trips, gas and surge history: answer from THE DRIVER'S SAVED RECORDS. For any period or detail not in that summary, call my_records and quote its numbers exactly; never add up or estimate figures yourself when a lookup can give them. Work out the dates from CURRENT LOCAL TIME. Say which days the numbers cover. If nothing is saved for a period, say it is not logged and that adding screenshots under Earnings (Add driving screenshots) fills it in. If these records and CURRENT HOME BASE STATE disagree, trust the records.
+- When asked how to earn more, look at their own trips by hour or weekday before giving advice, and give the figures behind it.
+`:''}- Weather: CURRENT HOME BASE STATE.forecast is the live hourly and daily forecast for the driver's location (Open-Meteo). Answer weather questions from it with real numbers (high and low, rain chance and timing, feels-like, wind) in the driver's local time, and say it comes from Open-Meteo. Use web search for weather only when forecast is missing.
 - Time: CURRENT LOCAL TIME FOR THE DRIVER is now. Say times in that zone. Events that have already ended are not "tonight"; check event times against the current time before calling anything upcoming.
 - For general knowledge questions, answer normally. Driving advice is optional unless relevant.
 - Learn from outcomes and explicit preferences, but do not treat one observation as a permanent truth. Prefer repeated evidence.
@@ -182,7 +191,7 @@ ${typed?'- This message was TYPED in the Home Base chat screen. Reply like a cap
   const input=[...turns.slice(-HISTORY_TURNS).map(t=>({role:t.role==='assistant'?'assistant':'user',content:String(t.content||'')})).filter(t=>t.content),{role:'user',content:userContent}];
   if(provider==='anthropic'){
    const searches=webSearches==null?WEB_SEARCH.max_uses:Math.max(0,Math.min(WEB_SEARCH.max_uses,Number(webSearches)||0));
-   const tools=[...(searches?[{...WEB_SEARCH,max_uses:searches}]:[]),...claudeTools(ACTION_TOOLS.filter(t=>!Array.isArray(capabilities)||!capabilities.length||capabilities.includes(t.name)))];
+   const tools=[...(searches?[{...WEB_SEARCH,max_uses:searches}]:[]),...(load?[RECORDS_TOOL]:[]),...claudeTools(ACTION_TOOLS.filter(t=>!Array.isArray(capabilities)||!capabilities.length||capabilities.includes(t.name)))];
    const content=images.length?[{type:'text',text},...images.map(i=>claudeImage(i.image_url)).filter(Boolean)]:text;
    const messages=[...claudeMessages(turns.slice(-HISTORY_TURNS).map(t=>({role:t.role,content:String(t.content||'')}))),{role:'user',content}];
    if(messages.length>1&&messages[messages.length-2].role==='user'){const prev=messages.splice(messages.length-2,1)[0];messages[messages.length-1].content=typeof content==='string'?prev.content+'\n\n'+content:[{type:'text',text:prev.content},...content];}
@@ -192,12 +201,27 @@ ${typed?'- This message was TYPED in the Home Base chat screen. Reply like a cap
    // cost down with effort instead: spoken replies think briefly, typed replies a bit more.
    // Short answers are still asked for in the instructions; unused room is not billed.
    const request={apiKey,fetchImpl,timeoutMs,stage:'agent',model:images.length&&visionModel?visionModel:model,max_tokens:typed?AGENT_MAX_TOKENS.typed:AGENT_MAX_TOKENS.voice,output_config:{effort:typed||images.length?'medium':'low'},system:instructions,messages};
-   let message=await callClaude({...request,tools});
-   let actions=toolCalls(message),sources=sourcesOf(message);
+   const began=Date.now(),left=()=>Math.max(8000,timeoutMs-(Date.now()-began));
+   const lookup=load?makeRecordLookup({load,timeZone:clock.timeZone}):null,asked=[],cited=new Map();
+   let message=await callClaude({...request,tools}),searched=0,looked=false;
+   const note=()=>{searched+=Number(message?.usage?.server_tool_use?.web_search_requests)||0;for(const s of sourcesOf(message))cited.set(s.url,s);};note();
+   // Record lookups happen here on the server, inside the one message the driver already spent:
+   // at most RECORD_ROUNDS, and the last one must answer.
+   for(let round=1;lookup&&round<=RECORD_ROUNDS;round++){
+    const calls=toolCalls(message);if(!calls.some(c=>c.name===RECORDS_TOOL.name))break;looked=true;
+    const results=await Promise.all(calls.map(async c=>{
+     if(c.name!==RECORDS_TOOL.name){asked.push(c);return{type:'tool_result',tool_use_id:c.callId,content:'The app runs this after your reply.'};}
+     try{const found=await lookup(c.arguments);return{type:'tool_result',tool_use_id:c.callId,content:safe(found,9000),...(found.error?{is_error:true}:{})};}
+     catch{return{type:'tool_result',tool_use_id:c.callId,is_error:true,content:'The records could not be read just now. Tell the driver; do not guess numbers.'};}}));
+    request.messages=[...request.messages,{role:'assistant',content:message.content},{role:'user',content:results}];
+    const last=round===RECORD_ROUNDS||searches>0&&searched>=searches;
+    message=await callClaude({...request,stage:'agent_records',timeoutMs:left(),tools,...(last?{tool_choice:{type:'none'}}:{})});note();
+   }
+   let actions=[...asked,...toolCalls(message).filter(c=>c.name!==RECORDS_TOOL.name)],sources=[...cited.values()].slice(0,5);
    let answer=textOf(message);
    // A reply with no words (a search that never finished, or a stop with no text) gets one
    // plain retry without tools and with the least thinking, so the driver hears a real answer.
-   if(!actions.length&&!answer){const first=message?.stop_reason;message=await callClaude({...request,stage:'agent_retry',max_tokens:AGENT_MAX_TOKENS.typed,output_config:{effort:'low'}});actions=toolCalls(message);sources=sourcesOf(message);answer=textOf(message);
+   if(!actions.length&&!answer){const first=message?.stop_reason;message=await callClaude({...request,stage:'agent_retry',max_tokens:AGENT_MAX_TOKENS.typed,output_config:{effort:'low'},...(looked?{tools,tool_choice:{type:'none'},timeoutMs:left()}:{})});actions=toolCalls(message);sources=sourcesOf(message);answer=textOf(message);
     if(!answer)throw Object.assign(errorWithCode('Home Base AI returned no answer.','ai_empty'),{provider_code:String(message?.stop_reason||first||'none'),provider_stage:'agent_retry'});}
    if(actions.length)return{answer:answer||'Executing the requested Home Base action.',actions,provider:'Claude',agent:true,execution:'action_required'};
    if(typed&&sources.length)answer+='\n\n**Sources:** '+sources.map(s=>'['+String(s.title).replace(/[\[\]]/g,'')+']('+s.url+')').join(' · ');
