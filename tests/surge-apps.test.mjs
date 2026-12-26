@@ -13,7 +13,8 @@ test('November surge history (Nov 6-30) is in the app, Uber and Empower kept as 
  assert.ok(rows.some(r=>r.id==='uber-baltimore-20261130-2319'));
  for(const r of rows){
   assert.ok(Number.isFinite(r.capture_hour_local)&&r.captured_at,r.id);
-  for(const a of r.area_observations){assert.ok(Number.isFinite(a.lat)&&Number.isFinite(a.lon)&&a.shown_usd>0,r.id+' '+a.area);}
+  // Dollars per trip, dollars per active hour (kept apart), or a map checked with no dollar zones.
+  for(const a of r.area_observations){assert.ok(Number.isFinite(a.lat)&&Number.isFinite(a.lon)&&(a.shown_usd>0||a.metric_type==='uber_active_hour_bonus'&&a.active_hour_usd>0&&a.shown_usd==null||a.band==='calm'),r.id+' '+a.area);}
  }
  // Shared logs only: no rider names, streets or earnings in the stored text.
  assert.ok(!rows.some(r=>/rider name|\$\d+\.\d\d per online hour|odometer/i.test(JSON.stringify(r))));

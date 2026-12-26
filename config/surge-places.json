@@ -1,0 +1,27 @@
+{
+  "note": "Map points for surge-map place names that earlier surge history did not hold yet. Town or neighborhood centers, approximate.",
+  "places": {
+    "South Baltimore": [39.267, -76.613],
+    "Penn North": [39.3096, -76.6425],
+    "Locust Point": [39.27, -76.5905],
+    "California": [38.3004, -76.5075],
+    "Huntingtown": [38.616, -76.613],
+    "Chesapeake Ranch Estates": [38.3607, -76.4175],
+    "Curtis Bay": [39.223, -76.588],
+    "Rosedale / I-95": [39.329, -76.508],
+    "Dale City": [38.6371, -77.345],
+    "Woodbridge": [38.6582, -77.2497],
+    "Rosaryville": [38.7768, -76.8236],
+    "Brock Hall": [38.861, -76.747],
+    "Clinton": [38.7651, -76.8983],
+    "Towson / Timonium": [39.42, -76.615],
+    "Columbia west": [39.205, -76.9],
+    "Suitland": [38.8487, -76.9239],
+    "District Heights": [38.8576, -76.8897],
+    "Camp Springs / Clinton": [38.79, -76.905],
+    "Washington DC northeast": [38.91, -76.97],
+    "Capitol Heights": [38.8851, -76.9158],
+    "Potomac": [39.0182, -77.2086],
+    "Travilah": [39.069, -77.26]
+  }
+}
