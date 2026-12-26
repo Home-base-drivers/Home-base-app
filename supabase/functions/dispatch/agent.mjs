@@ -1,4 +1,4 @@
-import {providerFailure} from './errors.mjs';
+import {providerFailure,failureDetails} from './errors.mjs';
 import {callClaude,claudeJson,claudeMessages,claudeTools,claudeImage,textOf,sourcesOf,toolCalls,WEB_SEARCH} from './claude.mjs';
 const PROJECT_KNOWLEDGE=`
 HOME BASE PRODUCT BRAIN
@@ -23,16 +23,43 @@ The learning loop records recommendations, whether followed, actual earnings, ti
 Driver privacy: exact home location is sensitive; minimize storage and never expose it in shared analytics.
 `;
 
+// Memories loaded by hand (recovered records) have no summary, only nested fields. Turned into
+// raw JSON and cut at 320 characters, their useful part (platforms, strategy, goal) never reached
+// the AI. Read them as plain words, what the driver confirmed first, without the record-keeping.
+const MEMORY_FIRST=['confirmed','goal','driverPreferences','usage_note'];
+const MEMORY_SKIP=new Set(['review','unverified','source','source_note','reconciliation','ledger_record_ids','ledger_imported','trip_rows','format','version','owner','completeness','year_inferred','year_assumption']);
+const words=k=>String(k).replace(/_/g,' ').replace(/([a-z])([A-Z])/g,'$1 $2').toLowerCase();
+function memoryText(value,nested=false){
+ if(value==null||value==='')return'';
+ if(Array.isArray(value))return value.filter(v=>v!=null&&typeof v!=='object').map(String).join(', ').slice(0,300);
+ if(typeof value!=='object')return String(value).slice(0,300);
+ const rank=k=>{const i=MEMORY_FIRST.indexOf(k);return i<0?MEMORY_FIRST.length:i;};
+ const text=Object.entries(value).filter(([k])=>!MEMORY_SKIP.has(k)).sort((a,b)=>rank(a[0])-rank(b[0])).map(([k,v])=>[words(k),memoryText(v,true)]).filter(([,t])=>t).map(([k,t])=>k+': '+t).join('; ');
+ return nested&&text?'('+text+')':text;
+}
+const isStructured=c=>!!c&&typeof c==='object'&&!c.summary&&Object.keys(c).length>0;
 // Driver memory as short readable lines (newest first), so it stays useful as it grows.
 export function memoryLines(memories,limit=6000){
  const lines=[];let size=0;
- for(const m of memories||[]){const c=m?.content,summary=typeof c==='string'?c:c?.summary||JSON.stringify(c??'');if(!summary)continue;
-  const line='- ['+(m.memory_type||m.type||'fact')+'] '+(m.memory_key||m.key||'')+': '+String(summary).replace(/\s+/g,' ').slice(0,320)+(m.confidence!=null?' (confidence '+Number(m.confidence).toFixed(2)+')':'');
+ for(const m of memories||[]){const c=m?.content,structured=isStructured(c),summary=typeof c==='string'?c:structured?memoryText(c):c?.summary;if(!summary)continue;
+  const line='- ['+(m.memory_type||m.type||'fact')+'] '+(m.memory_key||m.key||'')+': '+String(summary).replace(/\s+/g,' ').slice(0,structured?800:320)+(m.confidence!=null?' (confidence '+Number(m.confidence).toFixed(2)+')':'');
   if(size+line.length>limit)break;lines.push(line);size+=line.length+1;}
  return lines.join('\n')||'(nothing learned yet)';
 }
+const MEMORY_TYPES=['preference','goal','constraint','lesson','fact','strategy'];
+// Keep only complete items, so one cut-off or odd item never costs the driver the others. A record
+// loaded by hand is never replaced by a one-line summary: the news is saved beside it instead.
+export function cleanMemories(learned,memories){
+ const structured=new Set((memories||[]).filter(m=>isStructured(m?.content)).map(m=>m.memory_key||m.key));
+ return(Array.isArray(learned)?learned:[]).slice(0,5).flatMap(m=>{
+  const key=typeof m?.key==='string'?m.key.trim().slice(0,150):'',summary=typeof m?.summary==='string'?m.summary.trim():'';
+  if(!key||!summary)return[];
+  const confidence=Number(m.confidence);
+  return[{key:structured.has(key)?key+'_update':key,type:MEMORY_TYPES.includes(m.type)?m.type:'fact',summary,confidence:confidence>0?Math.min(1,confidence):.7}];
+ });
+}
 const LEARN_SYSTEM='You maintain a rideshare driver\'s long-term profile for the Home Base assistant. From the latest exchange, return only durable driver-specific information that should improve future answers: explicit preferences (areas, platforms, trip types, hours, voice/alert style), goals, constraints, home-time habits, vehicle facts, repeated lessons and strategies that worked or failed. Reuse an existing key when the new information updates it. When the driver asks to forget something or says a remembered fact is wrong, list that key in forget. Never save transient weather or traffic, one-time locations, secrets, passwords, exact home address, health data, or guesses. Return empty lists when nothing qualifies.';
-const LEARN_SCHEMA={type:'object',required:['memories','forget'],properties:{memories:{type:'array',maxItems:5,items:{type:'object',required:['key','type','summary','confidence'],properties:{key:{type:'string'},type:{type:'string',enum:['preference','goal','constraint','lesson','fact','strategy']},summary:{type:'string'},confidence:{type:'number'}}}},forget:{type:'array',maxItems:5,items:{type:'string'}}}};
+const LEARN_SCHEMA={type:'object',required:['memories','forget'],properties:{memories:{type:'array',maxItems:5,items:{type:'object',required:['key','type','summary','confidence'],properties:{key:{type:'string'},type:{type:'string',enum:MEMORY_TYPES},summary:{type:'string'},confidence:{type:'number'}}}},forget:{type:'array',maxItems:5,items:{type:'string'}}}};
 export const HISTORY_TURNS=12;
 // Room for Claude's thinking plus the reply (thinking counts toward max_tokens).
 export const AGENT_MAX_TOKENS={voice:2048,typed:4096};
@@ -102,7 +129,7 @@ function cleanAttachments(attachments){
 }
 function errorWithCode(message,code){return Object.assign(new Error(message),{code})}
 
-export function makeHomeBaseAgent({provider='openai',apiKey,model='gpt-6-luna',visionModel,fastModel,fetchImpl=fetch,loadMemory,loadTurns,saveTurn,upsertMemories,forgetMemories=async()=>{},loadForecast=async()=>null,background=null,timeoutMs=60000}={}){
+export function makeHomeBaseAgent({provider='openai',apiKey,model='gpt-6-luna',visionModel,fastModel,fetchImpl=fetch,loadMemory,loadTurns,saveTurn,upsertMemories,forgetMemories=async()=>{},loadForecast=async()=>null,background=null,noteLearning=async()=>{},reportLearning=outcome=>(outcome.status==='failed'?console.error:console.log)(JSON.stringify({event:'homebase_memory_learning',...outcome})),timeoutMs=60000}={}){
  // Cost bounds per message (we pay per message): recent history only, compact
  // context, short replies, and the plan's web-search allowance.
  return async({userId,utterance,context={},conversationId='default',capabilities=[],actionResults=[],channel='voice',attachments=[],webSearches,clientRequestId}={})=>{
@@ -176,18 +203,25 @@ ${typed?'- This message was TYPED in the Home Base chat screen. Reply like a cap
    if(typed&&sources.length)answer+='\n\n**Sources:** '+sources.map(s=>'['+String(s.title).replace(/[\[\]]/g,'')+']('+s.url+')').join(' · ');
    const savedUtterance=(utterance.trim()||'(photo)')+(images.length&&utterance.trim()?' [photo attached]':'');
    await saveTurn(userId,conversationId,'user',savedUtterance,context);
-   await saveTurn(userId,conversationId,'assistant',answer,{channel,...(clientRequestId?{clientRequestId}:{})});
-   // Learning from the turn is a second Claude call (up to 12 s). The driver should not wait
-   // for it: when the runtime can finish work after the response (EdgeRuntime.waitUntil),
-   // answer first and learn in the background.
-   const learn=(async()=>{try{
-    const learned=await claudeJson({apiKey,fetchImpl,timeoutMs:12000,stage:'memory',model:fastModel||model,maxTokens:600,name:'save_memories',system:LEARN_SYSTEM,
-     user:'Existing memory:\n'+memoryLines(memories,3000)+'\n\nDriver said: '+savedUtterance+'\nHome Base answered: '+answer.slice(0,3000),schema:LEARN_SCHEMA});
+   const turnContext={channel,...(clientRequestId?{clientRequestId}:{})};
+   const turnId=await saveTurn(userId,conversationId,'assistant',answer,turnContext);
+   // Learning from the turn is a second Claude call. The driver should not wait for it: when
+   // the runtime can finish work after the response (EdgeRuntime.waitUntil), answer first and
+   // learn in the background. A failure never costs the driver the answer, but it is no longer
+   // silent: counts and error codes (never what was said) go to the function log and onto the
+   // saved turn, because the log is only kept for a day.
+   const learn=(async()=>{const outcome={status:'nothing',saved:0,failed:0,forgotten:0};try{
+    const learned=await claudeJson({apiKey,fetchImpl,timeoutMs:typeof background==='function'?25000:12000,stage:'memory',model:fastModel||model,maxTokens:1200,name:'save_memories',system:LEARN_SYSTEM,
+     user:'Existing memory:\n'+memoryLines(memories,4000)+'\n\nDriver said: '+savedUtterance+'\nHome Base answered: '+answer.slice(0,3000),schema:LEARN_SCHEMA});
+    let problem=null;
     const known=new Set((memories||[]).map(m=>m.memory_key||m.key));
     const forget=(Array.isArray(learned.forget)?learned.forget:[]).filter(k=>known.has(k));
-    if(forget.length)await forgetMemories(userId,forget);
-    if(Array.isArray(learned.memories)&&learned.memories.length)await upsertMemories(userId,learned.memories);
-   }catch{}})();
+    if(forget.length)try{await forgetMemories(userId,forget);outcome.forgotten=forget.length;}catch(error){problem=error;outcome.failed+=forget.length;}
+    for(const m of cleanMemories(learned.memories,memories))try{await upsertMemories(userId,[m]);outcome.saved++;}catch(error){problem=error;outcome.failed++;}
+    if(problem)throw problem;
+    if(outcome.saved||outcome.forgotten)outcome.status='saved';
+   }catch(error){Object.assign(outcome,{status:'failed'},failureDetails(error));}
+   try{reportLearning(outcome);if(turnId!=null)await noteLearning(userId,turnId,{...turnContext,learning:outcome});}catch{}})();
    if(typeof background==='function')background(learn);else await learn;
    return{answer,sources,provider:'Claude',agent:true,channel,conversationId,execution:verifiedResults.length?'verified_action_result':'advisory'};
   }
