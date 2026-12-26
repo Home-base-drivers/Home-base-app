@@ -41,10 +41,11 @@ test('Empower layers over Uber: combined pattern is never weaker than the Uber p
 test('weekday morning Empower wave is a frequent, recent pattern; older single sightings stay faint',()=>{
  const m=H.forecastFor('Mondawmin',new Date('2026-10-22T07:00:00-04:00'),true);
  assert.ok(m.distinctDates>=5&&m.strength>=.3);
- // The same dates weigh less once they are two months old. (History now runs to
- // Nov 30, so "two months later" is measured from the newest Mondawmin sightings.)
- const later=H.forecastFor('Mondawmin',new Date('2027-01-28T07:00:00-05:00'),true);
- assert.ok(later.strength<m.strength*.6);
+ // The same dates weigh less once they are old. Age runs from the newest reading, with
+ // 30 days of waiting allowed, so the map does not fade just because no batch came in.
+ const newest=Math.max(...H.observationRows().map(r=>Date.parse(r.captured_at)||0)),on=days=>{const d=new Date(newest+days*86400000);while(![1,2,3,4,5].includes(d.getUTCDay()))d.setUTCDate(d.getUTCDate()+1);d.setUTCHours(12,0,0,0);return H.forecastFor('Mondawmin',d,true).strength;};
+ assert.ok(on(20)>.4,'three weeks without a batch keep the pattern');
+ assert.ok(on(150)<on(20)*.6,'months without one fade it');
 });
 test('recovered Aug 28 - Oct 8 originals are dated, hashed and never earlier than the earliest verified capture',()=>{
  const rows=H.screenshotRecords?H.screenshotRecords():null;

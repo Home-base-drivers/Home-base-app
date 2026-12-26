@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Home Base">
-  <meta name="homebase-build" content="v321">
+  <meta name="homebase-build" content="v323">
   <meta name="description" content="Home Base connects local driver platforms, earnings forecasts, events and a GPS-based 12-hour route in one app.">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icon-192.png">
@@ -156,6 +156,16 @@
     .map-style-control{min-height:34px;border:1px solid rgba(67,158,232,.46);border-radius:999px;background:rgba(2,13,22,.94);color:#b8cbd7;padding:5px 11px;font-size:.57rem;font-weight:850;letter-spacing:.09em;cursor:pointer}
     .map-style-control[aria-pressed="true"]{color:#d8f3ff;border-color:rgba(78,179,236,.75);background:rgba(10,44,66,.92)}
     .app.heat-hidden .homebase-demand-canvas{visibility:hidden!important}
+    .app.heat-hidden .surge-chip,.app.heat-hidden #surgeStatus,.app.ui-hidden #surgeStatus{display:none}
+    .surge-chip{position:absolute;transform:translate(-50%,-50%);display:grid;grid-template-columns:auto auto;align-items:center;column-gap:5px;padding:3px 7px 4px;border-radius:9px;background:rgba(6,16,29,.9);border:1.5px solid #ffc83d;color:#fff;font:800 13px/1.05 system-ui,sans-serif;white-space:nowrap;box-shadow:0 2px 9px rgba(0,0,0,.6);pointer-events:none}
+    .surge-chip span{grid-column:1/-1;font-size:9px;font-weight:700;letter-spacing:.03em;color:#ffd978;text-align:center;margin-top:1px}
+    .surge-chip i{font:800 9px/13px system-ui,sans-serif;width:13px;height:13px;border-radius:50%;text-align:center;background:#fff;color:#0a1524}.surge-chip i.empower{background:#8d5cf6;color:#fff}
+    .surge-chip.recent{border-color:#b98bff;background:rgba(28,14,52,.92)}.surge-chip.recent span{color:#d9c4ff}
+    .surge-chip.live{border-color:#fff;background:linear-gradient(160deg,#8b3dff,#5b1fd6);font-size:15px}.surge-chip.live span{color:#fff}
+    #surgeStatus{position:absolute;z-index:700;top:112px;left:10px;max-width:min(270px,calc(100% - 90px));padding:6px 10px 7px;border-radius:11px;background:rgba(5,18,32,.92);border:1px solid rgba(255,200,61,.55);color:#dbe9f2;font:600 11px/1.3 system-ui,sans-serif;pointer-events:none}
+    #surgeStatus:empty{display:none}#surgeStatus b{display:block;color:#ffd257;font-size:11.5px;letter-spacing:.02em}#surgeStatus span{display:block}
+    #surgeStatus.live{border-color:#a874ff}#surgeStatus.live b{color:#d3b4ff}
+    #surgeStatus em{display:flex;align-items:center;gap:6px;margin-top:4px;font-style:normal;font-size:9.5px;color:#a9bdca}#surgeStatus em i{width:92px;height:6px;border-radius:4px;background:linear-gradient(90deg,#3ec449,#ffdc2a 38%,#ff921f 68%,#f73431)}
     @media(max-width:430px){.map-style-controls{padding-top:4px}.map-style-control{min-height:32px;font-size:.53rem}}
   .demand-coach{margin:10px 12px 0;padding:12px 14px;border:1px solid rgba(66,177,255,.28);border-radius:16px;background:linear-gradient(125deg,rgba(7,22,37,.96),rgba(8,34,51,.92));color:#eef7ff}.demand-coach-top{display:flex;justify-content:space-between;align-items:center;gap:10px}.demand-coach-kicker,.demand-coach-meta{font-size:10px;letter-spacing:.1em;color:#9bb2c5;font-weight:800}.demand-coach-action{font-size:10px;letter-spacing:.1em;border:1px solid rgba(73,194,255,.5);border-radius:999px;padding:6px 9px;color:#62c9ff;font-weight:900}.demand-coach h3{margin:7px 0 3px;font-size:16px}.demand-coach p{margin:0;color:#b5c5d1;font-size:12px;line-height:1.4}.demand-coach-meta{margin-top:8px;letter-spacing:.02em}.shift-results{margin-top:14px}.shift-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:12px}.shift-form label{display:grid;gap:5px;color:#a8bbc9;font-size:10px;font-weight:800;letter-spacing:.05em}.shift-form input{width:100%;min-width:0;border:1px solid rgba(123,176,210,.24);border-radius:10px;background:#071522;color:#f2f7fb;padding:10px;font:inherit}.shift-save{grid-column:1/-1;border:0;border-radius:11px;padding:12px;background:#16a8f2;color:#03111b;font-weight:900;letter-spacing:.08em}.shift-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}.shift-summary div{padding:10px;border:1px solid rgba(123,176,210,.17);border-radius:11px;background:rgba(5,18,30,.65)}.shift-summary span{display:block;color:#90a8ba;font-size:9px;letter-spacing:.08em}.shift-summary b{display:block;margin-top:5px;font-size:14px}.shift-entry{display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-top:1px solid rgba(123,176,210,.14);font-size:12px;color:#b8c8d4}.shift-entry b{display:block;color:#edf6fc}@media(max-width:390px){.shift-summary{grid-template-columns:1fr 1fr}}.feed-signal{display:none!important}.feed-signal{position:absolute;z-index:9;top:10px;right:10px;display:flex;align-items:center;gap:7px;padding:8px 11px;border:1px solid rgba(132,150,162,.35);border-radius:999px;background:rgba(2,12,20,.94);color:#b4c1c9;font-size:.58rem;font-weight:900;letter-spacing:.09em;box-shadow:0 4px 14px rgba(0,0,0,.4);pointer-events:none}.feed-light{width:9px;height:9px;border-radius:50%;background:#4b5861;box-shadow:inset 0 0 0 1px rgba(255,255,255,.12)}.feed-signal.connected{border-color:rgba(52,238,158,.6);color:#9df8cc}.feed-signal.connected .feed-light{background:#34ed9c;box-shadow:0 0 8px #34ed9c,0 0 17px rgba(52,237,156,.6)}
 .workspace-tools{display:flex;align-items:center;gap:7px}.workspace-minimize{width:40px;height:40px;border:1px solid rgba(79,187,247,.34);border-radius:12px;background:#071a29;font-size:1.15rem;color:#dff6ff}
@@ -220,14 +230,14 @@
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
 <script src="baltimore-market.js?v=73"></script>
 <script src="homebase-metros.js?v=1"></script>
-<script src="homebase-heat.js?v=115"></script>
+<script src="homebase-heat.js?v=116"></script>
 <script src="homebase-global-heat.js?v=3"></script>
 <link rel="stylesheet" href="homebase-earnings.css?v=110">
 <link rel="stylesheet" href="homebase-growth.css?v=113">
 <script src="homebase-earnings.js?v=119"></script>
-<script src="homebase-demand-history.js?v=154"></script>
+<script src="homebase-demand-history.js?v=155"></script>
 <script src="homebase-route-policy.js?v=17"></script>
-<script src="homebase-public-data.js?v=8"></script>
+<script src="homebase-public-data.js?v=9"></script>
 <script src="homebase-sports.js?v=4"></script>
 <script src="homebase-weather.js?v=1"></script><script src="homebase-safety.js?v=1"></script>
 <script src="homebase-school-events.js?v=4"></script>
@@ -244,7 +254,7 @@
 <script src="homebase-surge-upload.js?v=1"></script>
 <script src="homebase-plans.js?v=6"></script>
 <script src="homebase-agent-client.js?v=14"></script>
-<script src="homebase-copilot.js?v=60"></script>
+<script src="homebase-copilot.js?v=61"></script>
 <script src="homebase-live-assistant.js?v=11"></script>
 <script src="homebase-chat.js?v=10"></script>
 <script>
@@ -253,7 +263,7 @@ app.classList.add('map-mode');
 const $=s=>app.querySelector(s), $$=s=>[...app.querySelectorAll(s)];
 const heatPaletteNames=HomeBaseHeat.paletteNames;
 try{const savedCustom=JSON.parse(localStorage.getItem('homeBaseHeatCustomColors')||'null');if(savedCustom)HomeBaseHeat.setCustomColors(savedCustom)}catch{}
-let heatPaletteIndex=(()=>{const fallback=Math.max(0,heatPaletteNames.indexOf('city_heat'));try{let stored=localStorage.getItem('homeBaseHeatPalette');if(!localStorage.getItem('homeBaseCityHeatDefault')){if(!stored||stored==='classic'){stored='city_heat';localStorage.setItem('homeBaseHeatPalette',stored)}localStorage.setItem('homeBaseCityHeatDefault','1')}const index=heatPaletteNames.indexOf(stored);return index<0?fallback:index}catch{return fallback}})();
+let heatPaletteIndex=(()=>{const fallback=Math.max(0,heatPaletteNames.indexOf('classic'));try{let stored=localStorage.getItem('homeBaseHeatPalette');if(!localStorage.getItem('homeBaseFullHeatDefault')){if(!stored||stored==='city_heat'){stored='classic';localStorage.setItem('homeBaseHeatPalette',stored)}localStorage.setItem('homeBaseFullHeatDefault','1');localStorage.setItem('homeBaseCityHeatDefault','1')}const index=heatPaletteNames.indexOf(stored);return index<0?fallback:index}catch{return fallback}})();
 HomeBaseHeat.setPalette(heatPaletteNames[heatPaletteIndex]);
 const initialHeatVisible=(()=>{try{return localStorage.getItem('homeBaseHeatVisible')!=='false'}catch{return true}})();
 app.classList.toggle('heat-hidden',!initialHeatVisible);
@@ -487,14 +497,19 @@ function renderDemandGrid(sources,index,when){
   // the surface inside Baltimore, while point interpolation carries the same
   // visual language through surrounding counties. Neither layer creates a
   // second map or clips a source sitting on a boundary.
-  const explored=globalHeatExplorer?.getSources();
-  if(explored!==null&&explored!==undefined){
+  const explored=globalHeatExplorer?.getSources(),viewCenter=liveMap.getCenter();
+  // Looking at the next county over is still the driver's own market: same clock, same
+  // weather, same surge history. Only a far-away city falls back to place density.
+  const sameMarket=!!currentLocation&&distanceKm([viewCenter.lat,viewCenter.lng],currentLocation)<200;
+  renderSurgeLabels(selectedForecastTime);
+  if(explored!==null&&explored!==undefined&&!sameMarket){
     // Place density only: do not apply home-market weather or timezone abroad.
     const score=source=>source.cat==='event'||source.tags?.amenity==='fast_food'?0:({transit:10,hotel:7,restaurant:0,nightlife:5,shopping:6,medical:6,neighborhood:4}[source.cat]||2);
     const local=(sources||[]).filter(source=>Number.isFinite(source.lat)&&Number.isFinite(source.lon));
     heatLayer.setData([],selectedForecastTime,(source,time)=>local.includes(source)?demandWeight(source,time):score(source),mergeDemandSources(local,explored));return;
   }
-  heatLayer.setData(demandAreas,selectedForecastTime,demandWeight,demandAreaSources);
+  if(explored?.length)heatLayer.setData(demandAreas,selectedForecastTime,demandWeight,mergeDemandSources(demandAreaSources,explored));
+  else heatLayer.setData(demandAreas,selectedForecastTime,demandWeight,demandAreaSources);
   const zoom=liveMap.getZoom(),visible=liveMap.getBounds(),occupied=[];
   demandAreas.forEach(area=>{
     const bounds=L.geoJSON(area.feature).getBounds(),center=bounds.getCenter(),name=area.name;
@@ -506,6 +521,36 @@ function renderDemandGrid(sources,index,when){
   });
 }
 liveMap.on('zoomend',()=>renderDemandGrid(activeDemandSources,0,selectedForecastTime));
+// Dollar labels and the line that says what they are. 'live' = read in the last hour,
+// 'recent' = up to three hours ago, 'usual' = paid here before at this day and hour.
+// A past surge is never worded as if it were on the map now.
+const surgeLabelLayer=L.layerGroup().addTo(liveMap),surgeStatus=document.createElement('div');
+surgeStatus.id='surgeStatus';surgeStatus.setAttribute('role','status');document.getElementById('app').append(surgeStatus);
+let surgeLabelCache={key:'',labels:[]};
+const surgeDollars=v=>'$'+(v>=10||Math.abs(v-Math.round(v))<.125?Math.round(v):(Math.round(v*4)/4).toFixed(2)),surgeAge=m=>m<1?'now':m<60?m+' min ago':Math.floor(m/60)+'h '+(m%60)+'m ago';
+function renderSurgeLabels(when){
+  const H=globalThis.HomeBaseDemandHistory;if(!H?.surgeLabels||!when)return;
+  const key=Math.floor(+when/60000)+'|'+H.platformView()+'|'+H.observationRows().length;
+  if(key!==surgeLabelCache.key)surgeLabelCache={key,labels:H.surgeLabels(when),summary:H.readingSummary()};
+  surgeLabelLayer.clearLayers();
+  const size=liveMap.getSize(),taken=[],shown={live:0,recent:0,usual:0};
+  for(const l of surgeLabelCache.labels){
+    const p=liveMap.latLngToContainerPoint([l.lat,l.lon]);
+    if(p.x<34||p.x>size.x-34||p.y<120||p.y>size.y-130)continue;
+    shown[l.status]++;
+    if(taken.length>=10||taken.some(o=>Math.abs(o.x-p.x)<88&&Math.abs(o.y-p.y)<46))continue;
+    taken.push(p);
+    const app=l.app==='empower'?'Empower':'Uber',text=l.status==='usual'?'~'+surgeDollars(l.usd):'+'+surgeDollars(l.usd),sub=l.status==='usual'?'usual':surgeAge(l.minutes);
+    L.marker([l.lat,l.lon],{pane:'markerPane',interactive:false,keyboard:false,zIndexOffset:l.status==='usual'?1000:1500,icon:L.divIcon({className:'',iconSize:[0,0],html:'<div class="surge-chip '+l.status+'" role="img" aria-label="'+safeText(app+' '+l.area+' '+(l.status==='usual'?'usually about ':'')+surgeDollars(l.usd)+(l.status==='usual'?' at this hour, seen on '+l.dates+' dates':' '+sub))+'"><b>'+text+'</b><i class="'+l.app+'">'+(l.app==='empower'?'E':'U')+'</i><span>'+sub+'</span></div>'})}).addTo(surgeLabelLayer);
+  }
+  const now=Math.abs(+when-Date.now())<900000,at=marketTime(when,{weekday:'short',hour:'numeric',minute:'2-digit'}),newest=surgeLabelCache.summary.newestAt,through=newest?new Date(newest).toLocaleDateString([],{month:'short',day:'numeric',timeZone:marketTimeZone||undefined}):'';
+  const head=shown.live?'LIVE SURGE'+(shown.usual?' + USUAL':''):shown.recent?'RECENT SURGE'+(shown.usual?' + USUAL':''):shown.usual?'USUAL SURGE · '+at:'NO USUAL SURGE HERE · '+at;
+  const line=(shown.live?shown.live+(shown.live===1?' surge':' surges')+' read in the last hour. ':now?'Nothing live right now. ':'Forecast for later. ')+(through?'Past surges through '+through+'.':'');
+  // Sits under whichever top card the driver keeps on screen.
+  const under=[...document.querySelectorAll('.brand,.conditions,.platforms,.hb-platform-bar')].map(el=>el.getBoundingClientRect()).filter(r=>r.height>0&&r.top<200).reduce((n,r)=>Math.max(n,r.bottom),0);if(under)surgeStatus.style.top=Math.round(under+8)+'px';
+  surgeStatus.className=shown.live?'live':shown.recent?'recent':'usual';
+  surgeStatus.innerHTML='<b>'+safeText(head)+'</b><span>'+safeText(line)+'</span>'+(shown.usual||shown.live?'<em aria-hidden="true"><i></i>low to high</em>':'');
+}
 const globalHeatStatus=document.createElement('div');
 globalHeatStatus.id='globalHeatStatus';globalHeatStatus.setAttribute('role','status');globalHeatStatus.hidden=true;
 globalHeatStatus.style.cssText='position:absolute;top:170px;left:50%;transform:translateX(-50%);max-width:calc(100% - 120px);padding:6px 10px;border-radius:9px;background:#071923e8;color:#c8e4ef;font:11px/1.35 system-ui;text-align:center;z-index:700;pointer-events:none';
@@ -520,15 +565,29 @@ if(typeof HomeBaseGlobalHeat!=='undefined')globalHeatExplorer=HomeBaseGlobalHeat
  zoom:()=>liveMap.getZoom(),
  nearHome:point=>!!currentLocation&&distanceKm(point,currentLocation)<30,
  render:()=>renderDemandGrid(activeDemandSources,0,selectedForecastTime),
- status:text=>{globalHeatStatus.textContent=text;globalHeatStatus.hidden=!text}
+ status:text=>{const c=liveMap.getCenter(),near=!!currentLocation&&distanceKm([c.lat,c.lng],currentLocation)<200;globalHeatStatus.textContent=near?'':text;globalHeatStatus.hidden=near||!text}
 });
 liveMap.on('moveend',()=>globalHeatExplorer?.changed());
 const BALTIMORE_CENTER=[39.2904,-76.6122];
 function isGreaterBaltimoreLocation(lat,lon){return HomeBaseMarket.isBaltimorePoint(lat,lon)}
 async function loadBaltimoreDemandAreas(lat,lon){if(!isGreaterBaltimoreLocation(lat,lon))return[];try{const response=await fetch('./baltimore-demand-areas.geojson',{cache:'force-cache',headers:{Accept:'application/geo+json, application/json'}});if(!response.ok)throw Error('Bundled Baltimore boundary data unavailable');const collection=await response.json();return(collection.features||[]).filter(feature=>feature.geometry&&feature.properties&&feature.properties.areaName).map((feature,index)=>({id:feature.properties.areaId||`baltimore-area-${index}`,name:String(feature.properties.areaName),detailName:String(feature.properties.detailName||''),areaType:feature.properties.areaType||'neighborhood',city:feature.properties.areaType==='neighborhood',feature}))}catch(e){return[]}}
+let heatHourPickedAt=0;
+function pickHeatHour(index){heatHourPickedAt=index>0?Date.now():0;}
+function heatTime(when){return heatHourPickedAt?when:new Date();}
+function refreshHeatNow(){if(heatHourPickedAt||document.visibilityState!=='visible'||!activeDemandSources.length)return;const now=new Date();updateEarnings(now);updateCityPulse(now);renderDemandGrid(activeDemandSources,0,now);}
+// New surge batches reach the map while the app is open, with no app update.
+let sharedSurgeAt=0;
+async function refreshSharedSurges(force=false){
+  const H=globalThis.HomeBaseDemandHistory;if(!H?.addSharedReadings||!force&&Date.now()-sharedSurgeAt<110000||document.visibilityState!=='visible')return;
+  sharedSurgeAt=Date.now();
+  try{const file=await HomeBasePublicData.loadSharedSurges(fetchJSON);if(!file)return;const {added}=H.addSharedReadings(file);if(added)renderDemandGrid(activeDemandSources,0,selectedForecastTime);}catch{}
+}
 function applyTimeForecast(index,forecastWhen){
   const s=hourlyDestinations[index]?.[0],when=forecastWhen||new Date(forecastStartTime.getTime()+index*3600000);
-  updateEarnings(when);updateCityPulse(when);renderDemandGrid(activeDemandSources,index,when);
+  // The route may start at a later hour, but the heat shows right now until the driver
+  // picks an hour. (It used to jump to the first hour with a stop, still labeled as now.)
+  const heatWhen=typeof heatTime==='function'?heatTime(when):when;
+  updateEarnings(heatWhen);updateCityPulse(heatWhen);renderDemandGrid(activeDemandSources,index,heatWhen);
   const isNow=Math.abs(when.getTime()-Date.now())<1800000;$('#bestTime').textContent=isNow?'NOW':marketTime(when);
   activeStops=hourlyDestinations[index]||[];routeStopsExpanded=false;renderRouteStopsPanel(activeStops);renderDemandCoach();
   selectedDestination=s?[s.lat,s.lon]:null;$('#bestRoute').textContent=s?s.name:'No pickup suggestion for this hour';
@@ -549,7 +608,7 @@ function renderDestinationPoints(options){destinationMarkers.forEach(marker=>liv
 function renderTimeButtons(stops,optionsByHour,start=forecastStartTime,selectedHour=0){
   const rows=[$('#timeRow'),$('#routeTimeRow')].filter(Boolean),hours=Array.from({length:12},(_,i)=>new Date(start.getTime()+i*3600000));
   for(const row of rows){row.innerHTML=hours.map((when,i)=>`<button style="--hour:${hourColor(when)}" data-hour="${i}" aria-pressed="${i===selectedHour}">${i===0?'NOW':marketTime(when,{hour:'numeric'})}</button>`).join('');
-    row.querySelectorAll('[data-hour]').forEach(button=>button.addEventListener('click',()=>{const index=Number(button.dataset.hour);for(const otherRow of rows)otherRow.querySelectorAll('[data-hour]').forEach(other=>other.setAttribute('aria-pressed',String(Number(other.dataset.hour)===index)));applyTimeForecast(index,hours[index]);}));
+    row.querySelectorAll('[data-hour]').forEach(button=>button.addEventListener('click',()=>{const index=Number(button.dataset.hour);if(typeof pickHeatHour==='function')pickHeatHour(index);for(const otherRow of rows)otherRow.querySelectorAll('[data-hour]').forEach(other=>other.setAttribute('aria-pressed',String(Number(other.dataset.hour)===index)));applyTimeForecast(index,hours[index]);}));
   }
 }
 
@@ -1433,12 +1492,14 @@ async function refreshLiveDemandLayer(){
 }
 if(!demoLocale)setTimeout(autoRefreshGps,150);
 setInterval(()=>{updateClimateAdvisory();const selected=$('[data-hour][aria-pressed="true"]');if(selected&&selected.dataset.hour==='0')applyTimeForecast(0,new Date());refreshLiveDemandLayer()},300000);
+// The heat keeps up with the clock and with new surge batches between full refreshes.
+setInterval(()=>{refreshHeatNow();refreshSharedSurges()},120000);setTimeout(()=>refreshSharedSurges(true),1500);
 // Every time the app is opened or comes back online, re-check all demand sources (events, route, heat, surge history).
-function recheckDemandSources(){if(document.visibilityState!=='visible')return;schoolSearchAt=0;if(!demoLocale&&Date.now()-lastAutoGpsRefresh>300000)autoRefreshGps();else refreshLiveDemandLayer();}
+function recheckDemandSources(){if(document.visibilityState!=='visible')return;if(heatHourPickedAt&&Date.now()-heatHourPickedAt>30*60000){heatHourPickedAt=0;}refreshHeatNow();refreshSharedSurges();schoolSearchAt=0;if(!demoLocale&&Date.now()-lastAutoGpsRefresh>300000)autoRefreshGps();else refreshLiveDemandLayer();}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')recheckDemandSources()});window.addEventListener('pageshow',e=>{if(e.persisted)recheckDemandSources()});window.addEventListener('online',recheckDemandSources);
 window.addEventListener('homebase-calendar-identity',()=>{schoolSearchAt=0;schoolSearchKey='';schoolEventRows=[];if(currentLocation)refreshSchoolEvents(...currentLocation);});
 window.addEventListener('load',()=>{schoolSearchAt=0;if(currentLocation)refreshSchoolEvents(...currentLocation);},{once:true});
-if('serviceWorker' in navigator)window.addEventListener('load',()=>{const replacingWorker=!!navigator.serviceWorker.controller;navigator.serviceWorker.register('sw.js?v=321',{updateViaCache:'none'}).then(r=>{r.update();navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!replacingWorker)return;if(!sessionStorage.getItem('hb-release-reload-v321')){sessionStorage.setItem('hb-release-reload-v321','1');(window.HomeBaseReloadWhenIdle||(go=>go()))(()=>location.reload())}})}).catch(()=>{const node=document.getElementById('updated');if(node)node.textContent='App loaded · offline cache unavailable in this browser';})});
+if('serviceWorker' in navigator)window.addEventListener('load',()=>{const replacingWorker=!!navigator.serviceWorker.controller;navigator.serviceWorker.register('sw.js?v=323',{updateViaCache:'none'}).then(r=>{r.update();navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!replacingWorker)return;if(!sessionStorage.getItem('hb-release-reload-v323')){sessionStorage.setItem('hb-release-reload-v323','1');(window.HomeBaseReloadWhenIdle||(go=>go()))(()=>location.reload())}})}).catch(()=>{const node=document.getElementById('updated');if(node)node.textContent='App loaded · offline cache unavailable in this browser';})});
 </script>
 <script src="homebase-live.js?v=39"></script>
 </body>

@@ -4,6 +4,13 @@
   // The data-only refresh workflow publishes here about every ten minutes;
   // the copy bundled with each release remains the offline fallback.
   const LIVE_SIGNALS_URL='https://raw.githubusercontent.com/Home-base-drivers/Home-base-app/signals/provider-signals.json';
+  // Surge readings added since this app version. Its own branch, because the signals
+  // branch is rewritten whole by its workflow. Written by scripts/surge-batch.mjs.
+  const SHARED_SURGE_URL='https://raw.githubusercontent.com/Home-base-drivers/Home-base-app/surge-readings/surge-readings.json';
+  async function loadSharedSurges(fetchJson,now=Date.now()){
+    const file=await fetchJson(SHARED_SURGE_URL+'?t='+Math.floor(now/60000));
+    return file&&file.version===1&&Array.isArray(file.readings)?file:null;
+  }
   function snapshotTime(payload,now=Date.now()){const t=Date.parse(payload&&payload.generatedAt||'');return payload&&Array.isArray(payload.markets)&&Number.isFinite(t)&&t<=now+10*60000?t:NaN;}
   function newestSnapshot(payloads,now=Date.now()){let best=null,bestTime=-Infinity;for(const payload of payloads||[]){const t=snapshotTime(payload,now);if(Number.isFinite(t)&&t>bestTime){best=payload;bestTime=t;}}return best;}
   async function loadSnapshot(fetchJson,now=Date.now()){
@@ -168,5 +175,5 @@
     lastActivity={key,at:now};
     try{const r=await request(config.supabaseUrl+'/functions/v1/market-activity',{method:'POST',headers:{apikey:config.supabasePublishableKey,'Content-Type':'application/json',...(/^Bearer [A-Za-z0-9._-]+$/.test(authorization||'')?{Authorization:authorization}:{})},body:JSON.stringify({markets:ids}),keepalive:true});return r&&r.ok?await r.json():null;}catch{return null;}
   }
-  return{LIVE_SIGNALS_URL,reportActivity,activeMarketIds,newestSnapshot,loadSnapshot,alertsForLocation,incidentsForLocation,bellTimesForLocation,bellMatch,matchingMarkets,eventsForLocation,placesForLocation,calendarCoverage,isTicketAddon,eventIdentity,consolidateEvents,sameEvent};
+  return{LIVE_SIGNALS_URL,reportActivity,activeMarketIds,newestSnapshot,loadSnapshot,loadSharedSurges,SHARED_SURGE_URL,alertsForLocation,incidentsForLocation,bellTimesForLocation,bellMatch,matchingMarkets,eventsForLocation,placesForLocation,calendarCoverage,isTicketAddon,eventIdentity,consolidateEvents,sameEvent};
 });

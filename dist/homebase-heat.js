@@ -142,19 +142,23 @@
     ceiling+=(.8-ceiling)*ws;
     return Math.min(compositeOpacity(value),ceiling);
   }
-  // History up to 0.08 is a faint reference. Above that a neighborhood has a
-  // repeated, dated pattern (2+ independent days at this local time) and is
-  // drawn as predicted heat: orange/red, never the purple of live surge.
-  function historyBoost(prior){return prior<=.08?{level:prior>0?.04:0,opacity:prior>0?.035:0}:{level:.04+(prior-.08)*.75,opacity:.035+(prior-.08)*.8};}
+  // One sighting is a faint reference. A place that surged on two or more dates at
+  // this local time is drawn as predicted surge: green at the edge, yellow for a new
+  // pattern, orange as it repeats and full red once it is established. Purple stays for live surge only.
+  const PATTERN_FROM=.016;
+  function patternHeat(prior){const t=clamp((prior-.016)/.264,0,1);return {level:.2+.5*Math.pow(t,.6),opacity:.84*Math.pow(t,.42)};}
   function composePixel(value,weightedShade,evidence={},history=0){
     // Fresh evidence wins even when it reports no surge.
-    const prior=evidence.current>.12?0:clamp(Number(history)||0,0,.45),boost=historyBoost(prior),pattern=prior>.08;
-    if(value<.018)return pattern?{level:.32+(prior-.08)*1.0,opacity:Math.min(.5,.14+(prior-.08)*1.0)}:{level:.32,opacity:prior>.006?Math.min(.14,compositeOpacity(prior)):0};
-    const {we,ws}=evidenceWeights(evidence),capBase=pattern?.7:.57,levelCap=capBase+(Math.max(capBase,.78)-capBase)*we+(1-Math.max(capBase,.78))*ws;
-    return {level:Math.min(evidenceLevel(value,weightedShade,evidence)+boost.level,levelCap),opacity:Math.min(evidenceOpacity(value,evidence)+boost.opacity,evidence.current>.12?.8:pattern?.6:.38)};
+    const prior=evidence.current>.12?0:clamp(Number(history)||0,0,.45),pattern=prior>PATTERN_FROM,heat=patternHeat(prior);
+    if(value<.018)return pattern?heat:{level:.3,opacity:prior>.006?Math.min(.14,compositeOpacity(prior)):0};
+    const {we,ws}=evidenceWeights(evidence),capBase=prior>.08?.7:.57,levelCap=capBase+(.78-capBase)*Math.max(we,ws)+.22*ws; // a live surge alone can reach full purple
+    const level=evidenceLevel(value,weightedShade,evidence),opacity=evidenceOpacity(value,evidence);
+    if(!pattern)return {level:Math.min(level+(prior>0?.04:0),levelCap),opacity:Math.min(opacity+(prior>0?.035:0),evidence.current>.12?.8:.38)};
+    // A dated event or live reading on top of a pattern keeps whichever is stronger.
+    return {level:Math.min(Math.max(level,heat.level)+.04,levelCap),opacity:Math.min(.86,Math.max(opacity,heat.opacity)+.03)};
   }
   function sourceStrength(source, when, scoreSource) {
-    if(source.tags?.historicalPrior)return clamp(Number(source.tags.historicalPrior),0,.45);
+    if(source.tags?.historicalPrior)return clamp(Number(source.tags.historicalPrior),0,.6);
     if(source.tags?.holidayEvent)return currentEvidence(source,when)==='event'?clamp(Number(source.tags.holidayStrength)||0,0,1):0;
     if(source.tags?.confirmedBoost)return currentEvidence(source,when)==='surge'?clamp(.55+(Number(source.tags.boostUsdPerHour)||0)/30,.55,1):0;
     const weight = Number(scoreSource(source, when));
@@ -199,18 +203,22 @@
       // Retain local differences instead of clipping every busy POI to the
       // same yellow. Background context runs from faint green to soft yellow.
       const activity=prior/(prior+.18),shade=prior>0?clamp(backgroundShade/prior,0,1):0;
-      if(history>.08)return composePixel(0,0,evidence,history);
-      return {level:.14+.28*activity+.02*shade,opacity:Math.min(.34,activity*.34+clamp(history,0,.08))};
+      const level=.14+.28*activity+.02*shade,opacity=Math.min(.34,activity*.34+clamp(history,0,.08));
+      if(!(history>PATTERN_FROM))return {level,opacity};
+      // The soft edge of a pattern grows out of the background instead of cutting a line in it.
+      const known=composePixel(0,0,evidence,history),mix=smoothstep(0,.4,known.opacity);
+      return {level:level+(known.level-level)*mix,opacity:Math.max(opacity,known.opacity)};
     };
     if(!signal&&!(we>0||ws>0))return backgroundOnly();
     const capped=Math.min(prior,.1),ratio=prior>0?capped/prior:0;
     const pixel=composePixel(signal+capped,signalShade+backgroundShade*ratio,evidence,history);
-    if(live<1){const pattern=evidence.current>.12?0:Math.max(0,history-.08),oc=.18+pattern*1.0,lc=.45+pattern*.7;pixel.opacity=Math.min(pixel.opacity,oc+(1-oc)*live);pixel.level=Math.min(pixel.level,lc+(1-lc)*live);}
+    const base=backgroundOnly();
+    if(live<1){const known=evidence.current<=.12&&history>PATTERN_FROM?patternHeat(history):null,oc=Math.max(.18,base.opacity,known?known.opacity+.03:0),lc=known?Math.max(.45,known.level+.04):.45;pixel.opacity=Math.min(pixel.opacity,oc+(1-oc)*live);pixel.level=Math.min(pixel.level,lc+(1-lc)*live);}
     // The faint tail of a signal fades into the background layer instead of
     // replacing it at a visible edge.
     const w=Math.max(smoothstep(.004,.06,signal),live);
     if(w>=1)return pixel;
-    const base=backgroundOnly(),opacity=base.opacity*(1-w)+pixel.opacity*w;
+    const opacity=base.opacity*(1-w)+pixel.opacity*w;
     if(!opacity)return {level:pixel.level,opacity:0};
     return {level:(base.level*base.opacity*(1-w)+pixel.level*pixel.opacity*w)/opacity,opacity};
   }
@@ -532,7 +540,7 @@
           const evidence=currentEvidence(source,this._when);
           if ((!strength&&evidence!=='current') || !Number.isFinite(source.lat) || !Number.isFinite(source.lon)) return null;
           const center = map.latLngToContainerPoint([source.lat, source.lon]);
-          const km = displayFootprintKm(source,evidence,this._when), north = map.latLngToContainerPoint([source.lat + km / 111.32, source.lon]);
+          const km = displayFootprintKm(source,evidence,this._when)*(evidence==='history'&&map.getZoom()<=10?1.35:1), north = map.latLngToContainerPoint([source.lat + km / 111.32, source.lon]);
           const radius = Math.max(1.25, Math.abs(center.y - north.y));
           const angle = stableAngle(source, index);
           let rx = radius * (.62 + (index % 5) * .055);
@@ -553,7 +561,7 @@
             center, strength, angle, rx, ry, influenceLimit:sourceInfluenceLimitKm(source,this._when)*radius/km, evidence:currentEvidence(source,this._when),
             blockShape: (source.heatAreaType === 'label' || source.heatAreaType === 'neighborhood') && Array.isArray(bounds),
             shade: sourceShade(strength),
-            detailOpacity: source.tags && (source.tags.confirmedBoost || source.tags.holidayEvent || source.tags.providerSignal || source.tags.providerEvent || source.tags.liveEvent) ? .76 :
+            detailOpacity: evidence==='history' ? 1.06 : source.tags && (source.tags.confirmedBoost || source.tags.holidayEvent || source.tags.providerSignal || source.tags.providerEvent || source.tags.liveEvent) ? .76 :
               source.heatAreaType === 'label' ? .34 : source.heatAreaType === 'neighborhood' ? .78 : .68,
             skew: ((index % 7) - 3) * .045
           };
