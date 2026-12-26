@@ -43,10 +43,16 @@ export async function callClaude({apiKey,fetchImpl=fetch,timeoutMs=60000,stage='
  }
  return last;
 }
-// Structured output: force one tool call and return its input.
+// Structured output: ask for one tool call and return its input. Newer Claude models (Opus and
+// Sonnet 5.5 and later, Fable 5.1 and later) answer 400 to a forced tool call, so only models
+// known to accept one get it; the rest are told to call the tool and get room to think first.
+const TAKES_FORCED_TOOL=/^claude-(haiku-|(opus|sonnet)-(4-\d+|5)$)/;
 export async function claudeJson({apiKey,model,system,user,name,schema,maxTokens=600,fetchImpl,timeoutMs=15000,stage}){
- const message=await callClaude({apiKey,fetchImpl,timeoutMs,stage,model,max_tokens:maxTokens,system,messages:[{role:'user',content:user}],tools:[{name,description:'Return the result.',input_schema:schema}],tool_choice:{type:'tool',name}});
+ const tools=[{name,description:'Return the result.',input_schema:schema}],messages=[{role:'user',content:user}];
+ const request=TAKES_FORCED_TOOL.test(String(model))?{max_tokens:maxTokens,system,messages,tools,tool_choice:{type:'tool',name}}
+  :{max_tokens:Math.max(maxTokens,4096),output_config:{effort:'low'},system:system+'\n\nReturn your result only by calling the '+name+' tool, exactly once.',messages,tools,tool_choice:{type:'auto'}};
+ const message=await callClaude({apiKey,fetchImpl,timeoutMs,stage,model,...request});
  const call=(message.content||[]).find(b=>b.type==='tool_use'&&b.name===name);
- if(!call)throw Object.assign(new Error('Home Base AI returned no answer.'),{code:'ai_empty'});
+ if(!call)throw Object.assign(new Error('Home Base AI returned no answer.'),{code:'ai_empty',provider_code:String(message.stop_reason||'none'),provider_stage:stage});
  return call.input||{};
 }
