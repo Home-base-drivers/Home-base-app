@@ -7,6 +7,7 @@ import {makeLiveSessionCreator} from './live.mjs';
 import {makeHomeBaseAgent,loadOpenMeteoForecast} from './agent.mjs';
 import {withAllowedOrigin} from './cors.mjs';
 import {makeSurgeReader} from './surge.mjs';
+import {makeScreenshotReader} from './screenshots.mjs';
 const engine=(globalThis as any).HomeBaseDispatch;
 // Text intelligence runs on Claude when ANTHROPIC_API_KEY is set (AI_PROVIDER=openai forces OpenAI).
 // GPT voice and GPT Live stay OpenAI-only and switch on only when OPENAI_API_KEY is set; without it
@@ -33,11 +34,22 @@ const synthesizeVoice=gptVoiceEnabled?makeVoiceSynthesizer({apiKey:openaiKey,mod
 const createLiveSession=gptVoiceEnabled?makeLiveSessionCreator({apiKey:openaiKey,liveModel:Deno.env.get('OPENAI_LIVE_MODEL')||'gpt-live-1',backendModel:Deno.env.get('OPENAI_LIVE_BACKEND_MODEL')||'gpt-6-luna'}):null;
 // Driver surge screenshots: vision model only, never the chat model.
 const surgeReader=provider==='anthropic'&&claudeKey?makeSurgeReader({apiKey:claudeKey,model:claudeVisionModel}):null;
+// Every other driving screenshot (earnings, trips, surge, gas, odometer), same vision model.
+const screenshotReader=provider==='anthropic'&&claudeKey?makeScreenshotReader({apiKey:claudeKey,model:claudeVisionModel}):null;
 Deno.serve(withAllowedOrigin(async(request:Request)=>{
  const client=createClient(Deno.env.get('SUPABASE_URL')!,Deno.env.get('SUPABASE_ANON_KEY')!,{global:{headers:{Authorization:request.headers.get('Authorization')||''}},auth:{persistSession:false,autoRefreshToken:false}});
  const agent=makeHomeBaseAgent({background:typeof (globalThis as any).EdgeRuntime?.waitUntil==='function'?(work:Promise<unknown>)=>(globalThis as any).EdgeRuntime.waitUntil(work):null,provider,apiKey:textKey,fastModel:claudeFastModel,visionModel:provider==='anthropic'?claudeVisionModel:undefined,model:provider==='anthropic'?claudeModel:Deno.env.get('OPENAI_AGENT_MODEL')||Deno.env.get('OPENAI_LIVE_BACKEND_MODEL')||'gpt-6-luna',
   loadMemory:async(userId:string)=>{const {data,error}=await client.from('homebase_agent_memory').select('memory_key,memory_type,content,confidence,source,learned_at').eq('user_id',userId).eq('active',true).order('learned_at',{ascending:false}).limit(80);if(error)throw error;return data||[];},
   loadTurns:async(userId:string,conversationId:string)=>{const {data,error}=await client.from('homebase_agent_turns').select('role,content,created_at').eq('user_id',userId).eq('conversation_id',conversationId).order('created_at',{ascending:false}).limit(60);if(error)throw error;return(data||[]).reverse();},
+  // The driver's own saved rows, read with their sign-in so row security applies.
+  loadRecords:async(userId:string,what:string,{from,to,platform,limit}:{from:string,to:string,platform?:string,limit:number})=>{
+   const T:any={earnings:['earnings_records','local_date,started_at,time_precision,platform,amount,pay_type,hours,hours_type,miles,trip_count','local_date','record_id'],trips:['trip_rows','platform,started_at,gross_earnings,normalized','started_at','id'],fuel:['fuel_fills','local_date,filled_at,gallons,total_cost,odometer,full_tank,personal','local_date','fill_id'],surge:['surge_observations','platform,captured_at,area,shown_usd,kind','captured_at','area']};
+   const [table,columns,when,tie]=T[what],stamp=what==='trips'||what==='surge',rows:any[]=[];
+   for(let offset=0;offset<limit;offset+=1000){
+    let q=client.from(table).select(columns).eq('user_id',userId).gte(when,stamp?from+'T00:00:00Z':from).lte(when,stamp?to+'T23:59:59Z':to);
+    if(platform&&what!=='fuel')q=q.ilike('platform',platform);
+    const {data,error}=await q.order(when).order(tie).range(offset,offset+999);if(error)throw error;rows.push(...(data||[]));if((data||[]).length<1000)break;
+   }return rows;},
   loadForecast:(location:unknown)=>loadOpenMeteoForecast(location),
   saveTurn:async(userId:string,conversationId:string,role:string,content:string,context:any)=>{const {data,error}=await usageDb.from('homebase_agent_turns').insert({user_id:userId,conversation_id:conversationId,role,content,context}).select('id').single();if(error)throw error;return data?.id;},
   noteLearning:async(userId:string,turnId:number,context:any)=>{const {error}=await usageDb.from('homebase_agent_turns').update({context}).eq('id',turnId).eq('user_id',userId).eq('role','assistant');if(error)throw error;},
@@ -50,7 +62,7 @@ Deno.serve(withAllowedOrigin(async(request:Request)=>{
  const entitlements={allowance:async()=>({...(await rpc('my_ai_allowance')||{}),gpt_voice:gptVoiceEnabled}),
   claim:async(userId:string,operation:string,image:boolean)=>{const {data,error}=await usageDb.rpc('claim_ai_usage',{p_user:userId,p_operation:operation,p_image:image});if(error)throw Object.assign(new Error(error.message),{code:error.message});return data;},
   release:async(id:number,userId:string)=>{const {error}=await usageDb.rpc('release_ai_usage',{p_usage:id,p_user:userId});if(error)throw error;},start:()=>rpc('start_voice_session'),heartbeat:(id:string)=>rpc('heartbeat_voice_session',{p_session:id}),end:(id:string,reason:string)=>rpc('end_voice_session',{p_session:id,p_reason:reason})};
- return makeDispatchHandler({engine,parseLanguage,translateLanguage,synthesizeVoice,createLiveSession,agent,surgeReader,entitlements,
+ return makeDispatchHandler({engine,parseLanguage,translateLanguage,synthesizeVoice,createLiveSession,agent,surgeReader,screenshotReader,entitlements,
   loadAgentAnswer:async(userId:string,conversationId:string,id:string)=>{const {data,error}=await client.from('homebase_agent_turns').select('content').eq('user_id',userId).eq('conversation_id',conversationId).eq('role','assistant').eq('context->>clientRequestId',id).order('created_at',{ascending:false}).limit(1).maybeSingle();if(error)throw error;return data;},
   authenticate:async(token:string)=>{const {data,error}=await client.auth.getUser(token.slice(7));if(error)throw error;return data.user;},
   loadState:async(userId:string)=>{const {data,error}=await client.from('driver_dispatch_state').select('settings').eq('user_id',userId).maybeSingle();if(error)throw error;return data?.settings||{};},
