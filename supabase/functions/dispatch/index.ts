@@ -36,6 +36,12 @@ const createLiveSession=gptVoiceEnabled?makeLiveSessionCreator({apiKey:openaiKey
 const surgeReader=provider==='anthropic'&&claudeKey?makeSurgeReader({apiKey:claudeKey,model:claudeVisionModel}):null;
 // Every other driving screenshot (earnings, trips, surge, gas, odometer), same vision model.
 const screenshotReader=provider==='anthropic'&&claudeKey?makeScreenshotReader({apiKey:claudeKey,model:claudeVisionModel}):null;
+// Automatic screenshots live in their own function, which Dropbox itself also calls.
+const forwardDropbox=async({token,origin,body}:{token:string,origin:string,body:unknown})=>{
+ const r=await fetch(Deno.env.get('SUPABASE_URL')!+'/functions/v1/dropbox',{method:'POST',signal:AbortSignal.timeout(18000),headers:{'Content-Type':'application/json',Authorization:token,apikey:Deno.env.get('SUPABASE_ANON_KEY')!,...(origin?{Origin:origin}:{})},body:JSON.stringify(body)});
+ if(r.status===404)return{configured:false};const out:any=await r.json().catch(()=>({}));
+ if(!r.ok)throw Object.assign(new Error(out.error||'Dropbox did not answer. Try again in a moment.'),{code:out.code||'dropbox_error'});return out;
+};
 Deno.serve(withAllowedOrigin(async(request:Request)=>{
  const client=createClient(Deno.env.get('SUPABASE_URL')!,Deno.env.get('SUPABASE_ANON_KEY')!,{global:{headers:{Authorization:request.headers.get('Authorization')||''}},auth:{persistSession:false,autoRefreshToken:false}});
  const agent=makeHomeBaseAgent({background:typeof (globalThis as any).EdgeRuntime?.waitUntil==='function'?(work:Promise<unknown>)=>(globalThis as any).EdgeRuntime.waitUntil(work):null,provider,apiKey:textKey,fastModel:claudeFastModel,visionModel:provider==='anthropic'?claudeVisionModel:undefined,model:provider==='anthropic'?claudeModel:Deno.env.get('OPENAI_AGENT_MODEL')||Deno.env.get('OPENAI_LIVE_BACKEND_MODEL')||'gpt-6-luna',
@@ -62,7 +68,7 @@ Deno.serve(withAllowedOrigin(async(request:Request)=>{
  const entitlements={allowance:async()=>({...(await rpc('my_ai_allowance')||{}),gpt_voice:gptVoiceEnabled}),
   claim:async(userId:string,operation:string,image:boolean)=>{const {data,error}=await usageDb.rpc('claim_ai_usage',{p_user:userId,p_operation:operation,p_image:image});if(error)throw Object.assign(new Error(error.message),{code:error.message});return data;},
   release:async(id:number,userId:string)=>{const {error}=await usageDb.rpc('release_ai_usage',{p_usage:id,p_user:userId});if(error)throw error;},start:()=>rpc('start_voice_session'),heartbeat:(id:string)=>rpc('heartbeat_voice_session',{p_session:id}),end:(id:string,reason:string)=>rpc('end_voice_session',{p_session:id,p_reason:reason})};
- return makeDispatchHandler({engine,parseLanguage,translateLanguage,synthesizeVoice,createLiveSession,agent,surgeReader,screenshotReader,entitlements,
+ return makeDispatchHandler({engine,parseLanguage,translateLanguage,synthesizeVoice,createLiveSession,agent,surgeReader,screenshotReader,forwardDropbox,entitlements,
   loadAgentAnswer:async(userId:string,conversationId:string,id:string)=>{const {data,error}=await client.from('homebase_agent_turns').select('content').eq('user_id',userId).eq('conversation_id',conversationId).eq('role','assistant').eq('context->>clientRequestId',id).order('created_at',{ascending:false}).limit(1).maybeSingle();if(error)throw error;return data;},
   authenticate:async(token:string)=>{const {data,error}=await client.auth.getUser(token.slice(7));if(error)throw error;return data.user;},
   loadState:async(userId:string)=>{const {data,error}=await client.from('driver_dispatch_state').select('settings').eq('user_id',userId).maybeSingle();if(error)throw error;return data?.settings||{};},

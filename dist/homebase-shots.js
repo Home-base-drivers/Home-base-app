@@ -69,8 +69,9 @@
  function nameTime(name){const m=/(20\d{2})[-_.]?([01]\d)[-_.]?([0-3]\d)(?:[-_ .]|\s+at\s+)+([0-2]?\d)[-_.:h]?([0-5]\d)(?:[-_.:]?[0-5]\d)?(?:\s?([AP])M)?/i.exec(String(name||''));if(!m)return null;let h=+m[4];if(m[6])h=h%12+(/p/i.test(m[6])?12:0);return h<24?{key:m[1]+'-'+m[2]+'-'+m[3],h,m:+m[5]}:null;}
  // sure: the file itself says when. Otherwise it is only the file date, which a share or a
  // download can change, so anything that depends on it is put to the driver.
- function captureTime({buffer,name,lastModified,now=Date.now(),tz=TZ}){
-  const t=(buffer&&pictureTime(buffer))||nameTime(name),at=t?zoned(t.key,t.h,t.m,tz):NaN;
+ // taken: the phone's own clock already read from the picture by the server ("2026-06-09T23:24").
+ function captureTime({buffer,taken,name,lastModified,now=Date.now(),tz=TZ}){
+  const own=/^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})$/.exec(taken||''),t=(own&&{key:own[1],h:+own[2],m:+own[3]})||(buffer&&pictureTime(buffer))||nameTime(name),at=t?zoned(t.key,t.h,t.m,tz):NaN;
   if(Number.isFinite(at)&&at<=now+HOUR)return{at,sure:true};
   return{at:Number.isFinite(lastModified)&&lastModified>0&&lastModified<=now?lastModified:now,sure:false};
  }
@@ -316,6 +317,24 @@
   await state.queue;
  }
 
+ // The clock printed on the screenshot settles a file date the picture itself does not confirm.
+ function settleTime(s){if(s.sure)return;if(clockAgrees(s.reading?.clock,s.at,zone()))s.sure=true;else if(s.reading?.clock){const t=window.HomeBaseSurgeUpload?.clockToTime?.(s.reading.clock,s.at);if(Number.isFinite(t))s.at=t;}}
+
+ // Pictures Home Base AI already read on the server (the driver's Dropbox folder). Same check list,
+ // same rules, same Save. rows: [{id,name,modified_at,taken_local,reading}]. previews(show) may call
+ // show(id,dataUrl) later. Returns null when the driver cancels, else {text, filed:[ids]}.
+ async function reviewRead(rows,{head='',previews=null}={}){
+  if(busy)throw Error('Still working on the last batch.');busy=true;
+  try{
+   const b=backend(),me=await b.getUser();if(!me?.id||me.is_anonymous)throw Error('Sign in to check your screenshots.');
+   let records;try{records=await savedRecords(b);}catch{throw Error('Your saved records could not be loaded, so nothing was added. Check your connection and try again.');}
+   const shots=rows.filter(r=>r?.reading).slice(0,MAX_FILES).map(r=>({id:String(r.id).replace(/[^a-zA-Z0-9-]/g,''),name:r.name,reading:r.reading,via:'ai',...captureTime({taken:r.taken_local,name:r.name,lastModified:Date.parse(r.modified_at),tz:zone()})}));
+   if(!shots.length)return null;shots.forEach(settleTime);
+   const text=await review(shots,records,head,me,previews);
+   return text===null?null:{text,filed:shots.filter(s=>s.filed||s.skip).map(s=>s.id)};
+  }finally{busy=false;}
+ }
+
  async function add(files,{status=()=>{}}={}){
   if(busy)return null;const picked=[...(files||[])].filter(f=>/^image\//.test(f.type)||/\.(png|jpe?g|webp|heic)$/i.test(f.name||''));if(!picked.length)return null;
   busy=true;const thumbs=[];
@@ -335,7 +354,7 @@
    const state={},next=shots.slice();let finished=0;status('Reading 0 of '+shots.length+'…');
    await Promise.all([0,1,2].map(async()=>{while(next.length&&!state.stop){const s=next.shift();await readOne(s,state);status('Reading '+(++finished)+' of '+shots.length+'…');}}));
    if(state.stop&&!shots.some(s=>s.reading))throw Error(state.stop);
-   for(const s of shots){if(!s.sure&&clockAgrees(s.reading?.clock,s.at,zone()))s.sure=true;else if(!s.sure&&s.reading?.clock){const t=window.HomeBaseSurgeUpload?.clockToTime?.(s.reading.clock,s.at);if(Number.isFinite(t))s.at=t;}try{s.thumb=URL.createObjectURL(s.file);thumbs.push(s.thumb);}catch{}}
+   for(const s of shots){settleTime(s);try{s.thumb=URL.createObjectURL(s.file);thumbs.push(s.thumb);}catch{}}
    status('');window.HomeBaseInternalAI?.refreshEntitlement?.();
    const result=await review(shots,records,[head,state.limit?state.limit+' The rest were read on this phone where it could.':''].filter(Boolean).join(' '),me);
    status(result||'Nothing was saved.');return result;
@@ -361,7 +380,7 @@
  const BADGE={new:'NEW',saved:'ALREADY SAVED',check:'CHECK',skip:'NOTHING TO LOG',failed:'NOT READ',off:'LEFT OUT'};
  const localInput=(ms,tz)=>{const p=parts(ms,tz);return p.key+'T'+pad(p.h)+':'+pad(p.m);};
  const STYLE='#hbShotsReview .hb-shot{display:grid;grid-template-columns:44px 1fr;gap:10px;padding:10px 0;border-top:1px solid rgba(91,145,178,.3)}#hbShotsReview .hb-shot img{width:44px;height:78px;object-fit:cover;border-radius:6px;background:#061018}#hbShotsReview .hb-shot p{margin:4px 0;font-size:.74rem;line-height:1.4}#hbShotsReview .hb-shot-top{display:flex;align-items:center;gap:8px;font-size:.74rem}#hbShotsReview .hb-shot-top b{flex:1}#hbShotsReview .hb-tag{font-size:.56rem;letter-spacing:.06em;padding:3px 6px;border-radius:6px;border:1px solid rgba(91,145,178,.5)}#hbShotsReview .hb-tag.new{border-color:#35d39a;color:#35d39a}#hbShotsReview .hb-tag.check,#hbShotsReview .hb-tag.failed{border-color:#ffb84d;color:#ffb84d}#hbShotsReview .hb-shot-fields{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:6px}#hbShotsReview .hb-shot-fields label{display:grid;gap:3px;font-size:.62rem}#hbShotsReview .hb-shot-fields input:not([type=checkbox]){width:100%;box-sizing:border-box;min-height:38px;border-radius:8px;border:1px solid rgba(91,145,178,.5);background:#061018;color:#fff;font:700 .85rem Arial,sans-serif;padding:6px 8px}#hbShotsReview button.hb-shot-fix{background:none;border:0;color:inherit;text-decoration:underline;font-size:.68rem;padding:8px 8px 8px 0;min-height:36px}#hbShotsReview .hb-shot-list{max-height:56vh;overflow:auto}';
- function review(shots,records,head,me){
+ function review(shots,records,head,me,previews=null){
   return new Promise(resolve=>{
    document.getElementById('hbShotsReview')?.remove();
    const box=document.createElement('div'),open=new Set(),tz=zone();box.id='hbShotsReview';box.className='hb-read-review';box.setAttribute('role','dialog');box.setAttribute('aria-modal','true');box.setAttribute('aria-label','Check your screenshots');document.body.append(box);
@@ -370,7 +389,7 @@
     const plan=planOf(shots,records),order={check:0,failed:1,new:2,saved:3,skip:4,off:5},rows=plan.items.map((item,i)=>({item,shot:shots[i]})).sort((a,b)=>order[a.item.status]-order[b.item.status]),top=box.querySelector('.hb-shot-list')?.scrollTop||0;
     box.innerHTML='<style>'+STYLE+'</style><div class="hb-read-card"><h3>Check your screenshots</h3><p class="hb-read-note" role="status">'+esc(summary(plan))+(head?' '+esc(head):'')+' Nothing is saved until you tap Save.</p><div class="hb-shot-list">'+rows.map(({item,shot:s})=>{
      const fields=s.reading&&!s.skip?(FIELDS[s.reading.screen]?.(s)||[]):[],show=open.has(s.id)||item.needsTime||item.guess;
-     return'<div class="hb-shot">'+(s.thumb?'<img alt="" src="'+s.thumb+'">':'<span></span>')+'<div><div class="hb-shot-top"><input type="checkbox" data-on="'+s.id+'" aria-label="Include '+esc(TITLE[item.kind])+'"'+(s.skip||item.status==='check'&&!item.adds||!s.reading?'':' checked')+(s.reading?'':' disabled')+'><b>'+esc((APP[s.reading?.app]?APP[s.reading.app]+' ':'')+(TITLE[item.kind]||'Picture').toLowerCase().replace(/^./,c=>APP[s.reading?.app]?c:c.toUpperCase()))+'</b><span class="hb-tag '+item.status+'">'+BADGE[item.status]+'</span></div>'+item.lines.map(l=>'<p>'+esc(l)+'</p>').join('')+
+     return'<div class="hb-shot">'+(s.thumb?'<img alt="" src="'+s.thumb+'">':'<span data-thumb="'+s.id+'"></span>')+'<div><div class="hb-shot-top"><input type="checkbox" data-on="'+s.id+'" aria-label="Include '+esc(TITLE[item.kind])+'"'+(s.skip||item.status==='check'&&!item.adds||!s.reading?'':' checked')+(s.reading?'':' disabled')+'><b>'+esc((APP[s.reading?.app]?APP[s.reading.app]+' ':'')+(TITLE[item.kind]||'Picture').toLowerCase().replace(/^./,c=>APP[s.reading?.app]?c:c.toUpperCase()))+'</b><span class="hb-tag '+item.status+'">'+BADGE[item.status]+'</span></div>'+item.lines.map(l=>'<p>'+esc(l)+'</p>').join('')+
       (show?'<div class="hb-shot-fields"><label>Picture taken<input type="datetime-local" data-time="'+s.id+'" value="'+localInput(s.at,tz)+'"></label>'+fields.map(f=>field(s,f,item.guess)).join('')+'</div>':fields.length?'<button type="button" class="hb-shot-fix" data-fix="'+s.id+'">Fix a number</button>':'')+'</div></div>';}).join('')+
      '</div><div class="hb-read-actions"><button type="button" id="hbShotsCancel">Cancel</button><button type="button" id="hbShotsSave" class="primary-action"'+(plan.items.some(i=>i.adds||['saved','skip'].includes(i.status))?'':' disabled')+'>'+(plan.counts.earnings+plan.counts.trips+plan.counts.fills+plan.counts.odometers+plan.counts.surge?'Save':'Done')+'</button></div></div>';
     const list=box.querySelector('.hb-shot-list');list.scrollTop=top;
@@ -385,6 +404,8 @@
      try{const text=await save(shots,me);box.remove();resolve(text);}catch(error){draw();const n=box.querySelector('.hb-read-note');n.textContent=error.message||'That could not be saved. Try again.';}};
    };
    draw();
+   // Late pictures drop into place without redrawing, so a number being typed is not lost.
+   previews?.((id,src)=>{const s=shots.find(x=>x.id===id);if(!s||!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(src||''))return;s.thumb=src;const slot=box.querySelector('[data-thumb="'+s.id+'"]');if(slot){const img=new Image();img.alt='';img.src=src;slot.replaceWith(img);}});
   });
  }
 
@@ -406,7 +427,7 @@
    document.dispatchEvent(new Event('homebase:device-data-changed'));try{if(typeof updateEarnings==='function')updateEarnings();}catch{}
   }
   if(failed.length)throw Error('Your '+failed.join(' and ')+' could not be saved. Everything else is in. Tap Save to try those again; nothing will be added twice.');
-  const log=read(LOG,{}),files=log.owner===me.id?log.files||{}:{};for(const [i,item] of plan.items.entries())if(shots[i].hash&&['new','saved','skip'].includes(item.status))files[shots[i].hash]=Date.now();
+  const log=read(LOG,{}),files=log.owner===me.id?log.files||{}:{};for(const [i,item] of plan.items.entries())if(['new','saved','skip'].includes(item.status)){shots[i].filed=true;if(shots[i].hash)files[shots[i].hash]=Date.now();}
   write(LOG,{owner:me.id,files:Object.fromEntries(Object.entries(files).sort((x,y)=>y[1]-x[1]).slice(0,4000))});
   return summary(plan).replace(/^New:/,'Saved:').replace('Nothing new to add.','Nothing new to add. Your records are up to date.');
  }
@@ -426,5 +447,5 @@
   const hook=()=>{if(typeof window.renderEarningsPanel!=='function')return false;const base=window.renderEarningsPanel;window.renderEarningsPanel=function(...args){const out=base.apply(this,args);try{const el=document.getElementById('workspaceContent');if(el?.querySelector('#earningsCsv'))mount(el);}catch{}return out;};return true;};
   if(!hook())window.addEventListener('load',hook,{once:true});
  }
- return{MAX_FILES,planBatch,summary,captureTime,clockAgrees,pictureTime,nameTime,printedDay,dayInWeek,appDay,phoneReading,add,mount};
+ return{MAX_FILES,reviewRead,planBatch,summary,captureTime,clockAgrees,pictureTime,nameTime,printedDay,dayInWeek,appDay,phoneReading,add,mount};
 });
