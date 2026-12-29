@@ -20,7 +20,13 @@ the Home Base AI chat, or one with a message like "log this").
 - A day is counted once. Trips on a day that already has a total are kept as trip detail only.
 - Uber's day runs 4 AM to 4 AM and its week starts Monday 4 AM. Empower uses calendar days.
 - A week total is filed only after the week ends, and only for what its days do not already hold.
-- An odometer photo fills the empty odometer of the gas fill-up within 90 minutes of it.
+- An odometer photo within 30 minutes of a gas fill-up fills that fill-up's empty odometer. Any other
+  one is kept on its own in `odometer_readings` (90 minutes, and nothing on its own, until that table is live).
+- Miles driven are the last odometer reading of a working day less the first. A day runs 4 AM to 4 AM.
+  One reading gives no miles, and nothing is estimated. A number lower than an earlier one, or more than
+  1,200 miles a day above it, is put to the driver.
+- A fill-up needs a receipt or the driver's own word. Two receipts with the same total and day but
+  different gallons are two fill-ups.
 - Times come from the picture file itself. If the file has none, the driver confirms the time first.
 
 ## Cost
@@ -28,6 +34,6 @@ About 1 to 1.5 cents a picture, so roughly $0.40 for 32 and $1 for 75. The month
 
 # Answers from the driver's own records
 
-`records.mjs` gives Home Base AI a `my_records` lookup (earnings, trips, gas, surge; by day, week, month,
+`records.mjs` gives Home Base AI a `my_records` lookup (earnings, trips, gas, miles, surge; by day, week, month,
 weekday, hour, app or place). Rows are read with the driver's own sign-in, so row security applies, and
 the server does the adding. At most three lookups happen inside the one message the driver spent.

@@ -1,12 +1,14 @@
 // The driver's own records, for Home Base AI. The model asks for a period and a grouping; the
 // server reads the rows with the driver's own sign-in (row security: nobody else's rows can
 // come back) and adds them up here, so an answer quotes exact totals instead of guessing.
-export const RECORDS_TOOL={name:'my_records',description:'Look up this driver\'s own saved records and get exact totals: earnings, single trips, gas fill-ups or surge sightings. Use it for any question about their money, hours, trips, best times, areas they saw surge, gas or mileage. Ask for only the period you need; call it more than once to compare periods.',input_schema:{type:'object',additionalProperties:false,required:['what','from','to'],properties:{
- what:{type:'string',enum:['earnings','trips','fuel','surge'],description:'earnings = day, week and trip money (use this for totals); trips = single rides with time, pay, minutes and miles; fuel = gas fill-ups; surge = surge amounts the driver saw.'},
+export const RECORDS_TOOL={name:'my_records',description:'Look up this driver\'s own saved records and get exact totals: earnings, single trips, gas fill-ups, miles driven or surge sightings. Use it for any question about their money, hours, trips, best times, areas they saw surge, gas or mileage. Ask for only the period you need; call it more than once to compare periods.',input_schema:{type:'object',additionalProperties:false,required:['what','from','to'],properties:{
+ what:{type:'string',enum:['earnings','trips','fuel','miles','surge'],description:'earnings = day, week and trip money (use this for totals); trips = single rides with time, pay, minutes and miles with a rider; fuel = gas fill-ups; miles = all miles driven on a working day, from the first to the last odometer reading of that day (take trips rider_miles away from it for miles without a rider); surge = surge amounts the driver saw.'},
  from:{type:'string',description:'First day, YYYY-MM-DD.'},to:{type:'string',description:'Last day, YYYY-MM-DD.'},
  group:{type:'string',enum:['none','day','week','month','weekday','hour','platform','place'],description:'How to split the totals. hour works for trips and surge, place for surge. Weeks start on Monday.'},
  platform:{type:'string',enum:['Uber','Empower','Lyft'],description:'Only this app. Leave out for all apps.'}}}};
 export const RECORD_ROUNDS=3;
+// More than this in one day is a misread number or a different car.
+const MAX_DAY_MILES=1200;
 const MAX_ROWS=6000,MAX_GROUPS=62;
 const r2=n=>Math.round(n*100)/100,num=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?null:Number(v);
 const DAY=/^\d{4}-\d{2}-\d{2}$/,WEEKDAYS=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
@@ -24,7 +26,9 @@ const hourName=h=>(h%12||12)+(h<12?' AM':' PM');
 function normalize(what,row,tz){
  if(what==='earnings'){const at=row.started_at&&row.time_precision?localParts(row.started_at,tz):null,day=row.local_date||at?.day;return day?{day,hour:at?.hour??null,platform:row.platform,row}:null;}
  if(what==='fuel')return row.local_date?{day:row.local_date,hour:null,platform:null,row}:null;
- const at=localParts(what==='trips'?row.started_at:row.captured_at,tz);if(!at)return null;
+ const at=localParts(what==='trips'?row.started_at:what==='miles'?row.read_at:row.captured_at,tz);if(!at)return null;
+ // A shift that ends after midnight is one working day, which turns over at 4 AM.
+ if(what==='miles')return num(row.odometer)>0?{day:at.hour<4?shiftDay(at.day,-1):at.day,hour:at.hour,time:at.time,platform:null,row}:null;
  const platform=String(row.platform||'').replace(/^./,c=>c.toUpperCase());
  return{day:at.day,hour:at.hour,time:at.time,platform,place:row.area||null,row};
 }
@@ -51,6 +55,11 @@ const totals={
   const own=items.filter(i=>!i.row.personal),personal=items.filter(i=>i.row.personal),sum=(a,k)=>a.reduce((s,i)=>s+(num(i.row[k])||0),0),priced=own.filter(i=>num(i.row.gallons)>0);
   return{fill_ups:own.length,spent:r2(sum(own,'total_cost')),gallons:r2(sum(own,'gallons')),...(priced.length?{average_price_per_gallon:Math.round(sum(priced,'total_cost')/sum(priced,'gallons')*1000)/1000}:{}),...(personal.length?{personal_fill_ups:personal.length,personal_spent:r2(sum(personal,'total_cost'))}:{})};
  },
+ miles(items){
+  const by=new Map();for(const i of items)(by.get(i.day)||by.set(i.day,[]).get(i.day)).push(num(i.row.odometer));
+  let miles=0,days=0,single=0;for(const v of by.values()){const d=Math.max(...v)-Math.min(...v);if(v.length<2||d>MAX_DAY_MILES)single++;else{miles+=d;days++;}}
+  return{miles_driven:r2(miles),days_measured:days,readings:items.length,...(single?{days_not_measured:single,days_note:'a day needs a reading at the start and at the end'}:{})};
+ },
  surge(items){const v=items.map(i=>num(i.row.shown_usd)).filter(x=>x!==null);return{sightings:v.length,...(v.length?{average_usd:r2(v.reduce((a,b)=>a+b,0)/v.length),highest_usd:Math.max(...v)}:{})};}
 };
 // Miles per gallon between the first and last full fill with an odometer reading.
@@ -63,7 +72,7 @@ function odometerSpan(items){
 export function summarizeRecords(what,rows,{group='none',timeZone='America/New_York',from,to,platform}={}){
  const items=(rows||[]).map(r=>normalize(what,r,timeZone)).filter(i=>i&&(!from||i.day>=from)&&(!to||i.day<=to)&&(!platform||!i.platform||i.platform===platform));
  const out={what,from,to,...(platform?{platform}:{}),total:totals[what](items)};
- if(!items.length)return{...out,note:'No '+(what==='fuel'?'fill-ups':what==='surge'?'surge sightings':what)+' saved for this period. That means nothing was logged, not that it was zero.'};
+ if(!items.length)return{...out,note:'No '+(what==='fuel'?'fill-ups':what==='miles'?'odometer readings':what==='surge'?'surge sightings':what)+' saved for this period. That means nothing was logged, not that it was zero.'};
  if(what==='fuel'){const span=odometerSpan(items);if(span)out.odometer=span;out.latest=items.slice().sort((a,b)=>b.day.localeCompare(a.day)).slice(0,8).map(({row:r})=>({date:r.local_date,gallons:num(r.gallons),paid:num(r.total_cost),odometer:num(r.odometer),...(r.personal?{personal:true}:{})}));}
  if(what==='trips')out.best_paid=items.slice().sort((a,b)=>(num(b.row.gross_earnings)||0)-(num(a.row.gross_earnings)||0)).slice(0,5).map(i=>({day:i.day,time:i.time,app:i.platform,pay:num(i.row.gross_earnings),minutes:num(i.row.normalized?.trip_time),miles:num(i.row.normalized?.trip_distance)}));
  if(group&&group!=='none'){
@@ -80,7 +89,7 @@ export function summarizeRecords(what,rows,{group='none',timeZone='America/New_Y
 export function makeRecordLookup({load,timeZone='America/New_York'}){
  return async input=>{
   const what=input?.what,from=String(input?.from||''),to=String(input?.to||'');
-  if(!totals[what])return{error:'what must be earnings, trips, fuel or surge'};
+  if(!totals[what])return{error:'what must be earnings, trips, fuel, miles or surge'};
   if(!validDay(from)||!validDay(to)||from>to)return{error:'from and to must be real dates, YYYY-MM-DD, first day first'};
   const platform=['Uber','Empower','Lyft'].includes(input.platform)?input.platform:undefined,group=RECORDS_TOOL.input_schema.properties.group.enum.includes(input.group)?input.group:'none';
   const rows=await load(what,{from:shiftDay(from,-1),to:shiftDay(to,1),platform,limit:MAX_ROWS});
