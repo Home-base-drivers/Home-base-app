@@ -69,8 +69,9 @@
  function nameTime(name){const m=/(20\d{2})[-_.]?([01]\d)[-_.]?([0-3]\d)(?:[-_ .]|\s+at\s+)+([0-2]?\d)[-_.:h]?([0-5]\d)(?:[-_.:]?[0-5]\d)?(?:\s?([AP])M)?/i.exec(String(name||''));if(!m)return null;let h=+m[4];if(m[6])h=h%12+(/p/i.test(m[6])?12:0);return h<24?{key:m[1]+'-'+m[2]+'-'+m[3],h,m:+m[5]}:null;}
  // sure: the file itself says when. Otherwise it is only the file date, which a share or a
  // download can change, so anything that depends on it is put to the driver.
- function captureTime({buffer,name,lastModified,now=Date.now(),tz=TZ}){
-  const t=(buffer&&pictureTime(buffer))||nameTime(name),at=t?zoned(t.key,t.h,t.m,tz):NaN;
+ // taken: the phone's own clock already read from the picture by the server ("2026-06-09T23:24").
+ function captureTime({buffer,taken,name,lastModified,now=Date.now(),tz=TZ}){
+  const own=/^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})$/.exec(taken||''),t=(own&&{key:own[1],h:+own[2],m:+own[3]})||(buffer&&pictureTime(buffer))||nameTime(name),at=t?zoned(t.key,t.h,t.m,tz):NaN;
   if(Number.isFinite(at)&&at<=now+HOUR)return{at,sure:true};
   return{at:Number.isFinite(lastModified)&&lastModified>0&&lastModified<=now?lastModified:now,sure:false};
  }
@@ -88,8 +89,8 @@
  // shots: [{id,at,sure,reading,skip}] in the order they were taken or picked. existing: the driver's
  // saved rows (phone and account together). Pure: returns the rows to add and one line per picture.
  function planBatch(shots,existing={},{tz=TZ,now=Date.now(),surge=null,market='Baltimore'}={}){
-  const gross=(existing.ledger||[]).filter(r=>r&&r.payType!=='payout'&&Number.isFinite(num(r.earnings))),ledger=gross.slice(),out={ledger:[],trips:[],fills:[],fillUpdates:[],surge:[],items:[]};
-  const ids=new Set([...(existing.ledger||[]).map(r=>String(r?.id)),...(existing.trips||[]).map(r=>String(r?.record_id)),...(existing.fills||[]).map(r=>String(r?.fillId))]);
+  const gross=(existing.ledger||[]).filter(r=>r&&r.payType!=='payout'&&Number.isFinite(num(r.earnings))),ledger=gross.slice(),out={ledger:[],trips:[],fills:[],fillUpdates:[],odometers:[],surge:[],items:[]};
+  const ids=new Set([...(existing.ledger||[]).map(r=>String(r?.id)),...(existing.trips||[]).map(r=>String(r?.record_id)),...(existing.fills||[]).map(r=>String(r?.fillId)),...(existing.odometers||[]).map(r=>String(r?.readingId))]);
   const unique=base=>{let id=base,n=2;while(ids.has(id))id=base+'-'+n++;ids.add(id);return id;};
   const items=new Map(shots.map(s=>[s.id,{id:s.id,status:'skip',kind:s.reading?.screen||'other',lines:[]}]));
   const rank={skip:0,saved:1,new:2,check:3};
@@ -255,18 +256,32 @@
    const p=x.at===null?null:parts(x.at,tz),fill={fillId:unique('fill-'+x.day.replace(/-/g,'')+(p?'-'+pad(p.h)+pad(p.m):'')),date:x.day,filledAt:x.at===null?null:new Date(x.at).toISOString(),timeNote:null,gallons:x.gallons,totalCost:x.total,pricePerGallon:x.price??(x.gallons?Math.round(x.total/x.gallons*1000)/1000:null),odometer:x.odometer,fullTank:x.full!==false,personal:x.personal===true,source:'screenshot',note:'Read by Home Base AI from the receipt'};
    out.fills.push(fill);fills.push(Object.assign(Object.create(fill),{_at:x.at,_new:fill}));say(x.shot,'new','Gas on '+pretty(x.day)+(x.at!==null?' at '+clockText(x.at,tz):'')+': '+money(x.total)+(x.gallons?' for '+x.gallons+' gallons':'')+'.');
   }
-  for(const o of odometers){
-   const readings=fills.filter(f=>f.odometer),when=f=>f._at??zoned(f.date,12,0,tz);
-   if(readings.some(f=>f.odometer===o.miles)){say(o.shot,'saved','Odometer '+o.miles.toLocaleString('en-US')+' is already saved.');continue;}
-   const near=fills.filter(f=>!f.odometer&&(f._at!==null?Math.abs(f._at-o.at)<=90*MIN:f.date===o.day)).sort((a,b)=>Math.abs(when(a)-o.at)-Math.abs(when(b)-o.at))[0];
-   if(!near){say(o.shot,'check','Odometer '+o.miles.toLocaleString('en-US')+': no gas fill-up near this time to put it with. Add the receipt in the same batch.');continue;}
-   const before=readings.filter(f=>when(f)<when(near)).sort((a,b)=>when(b)-when(a))[0],after=readings.filter(f=>when(f)>when(near)).sort((a,b)=>when(a)-when(b))[0];
-   if((before&&o.miles<before.odometer)||(after&&o.miles>after.odometer)){say(o.shot,'check','Odometer '+o.miles.toLocaleString('en-US')+' does not fit between your other readings. Check the number.');continue;}
-   if(near._new)near._new.odometer=o.miles;else{const {_at,...f}=near;out.fillUpdates.push({...f,odometer:o.miles});}
-   near.odometer=o.miles;say(o.shot,'new','Odometer '+o.miles.toLocaleString('en-US')+' added to the '+pretty(near.date)+' fill-up.');
+  // Miles log: a reading with no fill-up beside it is kept on its own. existing.odometers is null
+  // while the server has no miles log yet; then a reading can only go with a fill-up.
+  const milesLog=Array.isArray(existing.odometers),when=f=>f._at??zoned(f.date,12,0,tz),workDay=ms=>appDay('Uber',ms,tz),
+   marks=[...fills.filter(f=>f.odometer).map(f=>({at:when(f),miles:f.odometer,noTime:f._at===null&&f.date})),...(existing.odometers||[]).map(o=>({at:Date.parse(o.readAt),miles:num(o.odometer)}))].filter(m=>Number.isFinite(m.at)&&m.miles>0);
+  const misfit=(at,miles)=>{
+   // A fill-up with only a date cannot say which came first that day.
+   const known=marks.filter(m=>m.noTime!==dayKey(at,tz)),before=known.filter(m=>m.at<=at).sort((a,b)=>b.at-a.at)[0],after=known.filter(m=>m.at>at).sort((a,b)=>a.at-b.at)[0],most=(a,b)=>1200*Math.max(1,Math.ceil((b-a)/(24*HOUR)));
+   return!!((before&&(miles<before.miles||miles-before.miles>most(before.at,at)))||(after&&(miles>after.miles||after.miles-miles>most(at,after.at))));
+  };
+  for(const o of odometers.sort((a,b)=>a.at-b.at)){
+   const name='Odometer '+o.miles.toLocaleString('en-US');
+   // Parked at the same number overnight, it is both yesterday's last reading and today's first.
+   if(marks.some(m=>m.miles===o.miles&&(!milesLog||workDay(m.at)===workDay(o.at)))){say(o.shot,'saved',name+' is already saved.');continue;}
+   // With a miles log, only a photo taken right at the pump goes with the fill-up.
+   const alone=odometers.filter(x=>x.day===o.day).length===1,near=fills.filter(f=>!f.odometer&&(f._at!==null?Math.abs(f._at-o.at)<=(milesLog?30:90)*MIN:f.date===o.day&&(!milesLog||alone))).sort((a,b)=>Math.abs(when(a)-o.at)-Math.abs(when(b)-o.at))[0];
+   if(!near&&!milesLog){say(o.shot,'check',name+': no gas fill-up near this time to put it with. Add the receipt in the same batch.');continue;}
+   if(misfit(near?when(near):o.at,o.miles)&&!(o.shot.confirmed&&!near)){say(o.shot,'check',name+' does not fit between your other readings. Check the number.'+(near?'':' If it is right, for example in another car, tick it.'));continue;}
+   marks.push({at:near?when(near):o.at,miles:o.miles});
+   if(near){if(near._new)near._new.odometer=o.miles;else{const {_at,...f}=near;out.fillUpdates.push({...f,odometer:o.miles});}
+    near.odometer=o.miles;say(o.shot,'new',name+' added to the '+pretty(near.date)+' fill-up.');continue;}
+   const p=parts(o.at,tz);out.odometers.push({readingId:unique('odo-'+p.key.replace(/-/g,'')+'-'+pad(p.h)+pad(p.m)),readAt:new Date(o.at).toISOString(),odometer:o.miles,source:'screenshot'});
+   const others=marks.filter(m=>workDay(m.at)===workDay(o.at)&&m.miles<=o.miles).map(m=>m.miles),driven=o.miles-Math.min(...others);
+   say(o.shot,'new',name+' at '+clockText(o.at,tz)+' '+pretty(p.key)+(driven>0?': '+plural(driven,'mile')+' driven that day so far.':odometers.some(x=>x.miles>o.miles&&workDay(x.at)===workDay(o.at))?'.':'. Take one more when you finish, and the miles in between are your shift.'));
   }
   delete out._surge;delete out._alerts;out.items=shots.map(s=>{const i=items.get(s.id);if(s.skip)return{...i,status:'off',lines:['Left out.']};if(!s.reading)return{...i,status:'failed',lines:[s.error||'Not read yet.']};if(!i.lines.length)i.lines.push(i.status==='saved'?'Already saved.':'Nothing to log.');return i;});
-  out.counts={earnings:out.ledger.length,trips:out.trips.length,fills:out.fills.length,odometers:out.fillUpdates.length,surge:out.surge.reduce((n,s)=>n+s.rows.length,0),added:r2(out.ledger.reduce((s,r)=>s+r.earnings,0))};
+  out.counts={earnings:out.ledger.length,trips:out.trips.length,fills:out.fills.length,odometers:out.fillUpdates.length+out.odometers.length,surge:out.surge.reduce((n,s)=>n+s.rows.length,0),added:r2(out.ledger.reduce((s,r)=>s+r.earnings,0))};
   return out;
  }
  function summary(plan){
@@ -292,9 +307,10 @@
  function shrink(file,max=1600){return new Promise((ok,bad)=>{const url=URL.createObjectURL(file),img=new Image();img.onload=()=>{try{const k=Math.min(1,max/Math.max(img.naturalWidth,img.naturalHeight)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(img.naturalWidth*k));c.height=Math.max(1,Math.round(img.naturalHeight*k));c.getContext('2d').drawImage(img,0,0,c.width,c.height);ok(c.toDataURL('image/jpeg',.88));}catch(e){bad(e);}finally{URL.revokeObjectURL(url);}};img.onerror=()=>{URL.revokeObjectURL(url);bad(Error('That picture could not be opened.'));};img.src=url;});}
  async function savedRecords(b){
   const all=[];for(let offset=0;;offset+=500){const page=await b.listEarnings({offset});all.push(...page);if(page.length<500)break;}
-  const [trips,fills,surge]=await Promise.all([b.listDispatchTrips(),b.listFuelFills(),b.listSurgeObservations?.()||[]]);
+  // An older server has no miles log: readings stays null and odometer photos go with fill-ups only.
+  const [trips,fills,surge,miles]=await Promise.all([b.listDispatchTrips(),b.listFuelFills(),b.listSurgeObservations?.()||[],b.evaluateDispatch?.({operation:'miles',action:'list'}).catch(()=>null)]);
   const union=(cloud,phone,key)=>{const m=new Map(cloud.map(r=>[String(r[key]),r]));for(const r of phone)if(r?.[key]&&!m.has(String(r[key])))m.set(String(r[key]),r);return[...m.values()];};
-  return{ledger:union(all,read('homeBaseLedger',[]),'id'),trips:union(trips,read('homeBaseTripRows',[]),'record_id'),fills,surge};
+  return{ledger:union(all,read('homeBaseLedger',[]),'id'),trips:union(trips,read('homeBaseTripRows',[]),'record_id'),fills,surge,odometers:Array.isArray(miles?.readings)?miles.readings:null};
  }
  function surgeTools(){const S=window.HomeBaseSurgeUpload,H=window.HomeBaseDemandHistory;if(!S?.toRecord||!H?.observationRows)return null;return{toRecord:S.toRecord,cloudRows:S.cloudRows,gaz:S.gazetteer(H.observationRows()),market:window.HomeBaseCopilot?.liveContext?.()?.market||'Baltimore metro'};}
  const planOf=(shots,records)=>planBatch(shots,records,{tz:zone(),surge:surgeTools()});
@@ -316,6 +332,39 @@
   await state.queue;
  }
 
+ // The clock printed on the screenshot settles a file date the picture itself does not confirm.
+ function settleTime(s){if(s.sure)return;if(clockAgrees(s.reading?.clock,s.at,zone()))s.sure=true;else if(s.reading?.clock){const t=window.HomeBaseSurgeUpload?.clockToTime?.(s.reading.clock,s.at);if(Number.isFinite(t))s.at=t;}}
+
+ // Pictures Home Base AI already read on the server (the driver's Dropbox folder). Same check list,
+ // same rules, same Save. rows: [{id,name,modified_at,taken_local,reading}]. previews(show) may call
+ // show(id,dataUrl) later. Returns null when the driver cancels, else {text, filed:[ids]}.
+ async function openRead(rows){
+  const b=backend(),me=await b.getUser();if(!me?.id||me.is_anonymous)throw Error('Sign in to check your screenshots.');
+  let records;try{records=await savedRecords(b);}catch{throw Error('Your saved records could not be loaded, so nothing was added. Check your connection and try again.');}
+  const shots=rows.filter(r=>r?.reading).slice(0,MAX_FILES).map(r=>({id:String(r.id).replace(/[^a-zA-Z0-9-]/g,''),name:r.name,reading:r.reading,via:'ai',...captureTime({taken:r.taken_local,name:r.name,lastModified:Date.parse(r.modified_at),tz:zone()})}));
+  shots.forEach(settleTime);return{me,records,shots};
+ }
+ // Everything the rules are sure about; a picture with anything to check is left out whole, and the
+ // rest is worked out again without it.
+ function sureOnly(shots,plan){let list=shots.slice();for(;;){const p=plan(list),clear=list.filter((s,i)=>p.items[i].status!=='check'&&p.items[i].status!=='failed');if(clear.length===list.length)return{shots:list,plan:p};list=clear;}}
+ // Saves the clear pictures without asking and leaves the others for the driver to check.
+ async function fileSure(rows){
+  if(busy)return null;busy=true;
+  try{
+   const {me,records,shots}=await openRead(rows),sure=sureOnly(shots,list=>planOf(list,records));if(!sure.shots.length)return{text:'',filed:[],added:false};
+   const text=await save(sure.shots,me);return{text,filed:sure.shots.filter(s=>s.filed).map(s=>s.id),added:text.startsWith('Saved:')};
+  }finally{busy=false;}
+ }
+ async function reviewRead(rows,{head='',previews=null}={}){
+  if(busy)throw Error('Still working on the last batch.');busy=true;
+  try{
+   const {me,records,shots}=await openRead(rows);
+   if(!shots.length)return null;
+   const text=await review(shots,records,head,me,previews);
+   return text===null?null:{text,filed:shots.filter(s=>s.filed||s.skip).map(s=>s.id)};
+  }finally{busy=false;}
+ }
+
  async function add(files,{status=()=>{}}={}){
   if(busy)return null;const picked=[...(files||[])].filter(f=>/^image\//.test(f.type)||/\.(png|jpe?g|webp|heic)$/i.test(f.name||''));if(!picked.length)return null;
   busy=true;const thumbs=[];
@@ -335,7 +384,7 @@
    const state={},next=shots.slice();let finished=0;status('Reading 0 of '+shots.length+'…');
    await Promise.all([0,1,2].map(async()=>{while(next.length&&!state.stop){const s=next.shift();await readOne(s,state);status('Reading '+(++finished)+' of '+shots.length+'…');}}));
    if(state.stop&&!shots.some(s=>s.reading))throw Error(state.stop);
-   for(const s of shots){if(!s.sure&&clockAgrees(s.reading?.clock,s.at,zone()))s.sure=true;else if(!s.sure&&s.reading?.clock){const t=window.HomeBaseSurgeUpload?.clockToTime?.(s.reading.clock,s.at);if(Number.isFinite(t))s.at=t;}try{s.thumb=URL.createObjectURL(s.file);thumbs.push(s.thumb);}catch{}}
+   for(const s of shots){settleTime(s);try{s.thumb=URL.createObjectURL(s.file);thumbs.push(s.thumb);}catch{}}
    status('');window.HomeBaseInternalAI?.refreshEntitlement?.();
    const result=await review(shots,records,[head,state.limit?state.limit+' The rest were read on this phone where it could.':''].filter(Boolean).join(' '),me);
    status(result||'Nothing was saved.');return result;
@@ -361,7 +410,7 @@
  const BADGE={new:'NEW',saved:'ALREADY SAVED',check:'CHECK',skip:'NOTHING TO LOG',failed:'NOT READ',off:'LEFT OUT'};
  const localInput=(ms,tz)=>{const p=parts(ms,tz);return p.key+'T'+pad(p.h)+':'+pad(p.m);};
  const STYLE='#hbShotsReview .hb-shot{display:grid;grid-template-columns:44px 1fr;gap:10px;padding:10px 0;border-top:1px solid rgba(91,145,178,.3)}#hbShotsReview .hb-shot img{width:44px;height:78px;object-fit:cover;border-radius:6px;background:#061018}#hbShotsReview .hb-shot p{margin:4px 0;font-size:.74rem;line-height:1.4}#hbShotsReview .hb-shot-top{display:flex;align-items:center;gap:8px;font-size:.74rem}#hbShotsReview .hb-shot-top b{flex:1}#hbShotsReview .hb-tag{font-size:.56rem;letter-spacing:.06em;padding:3px 6px;border-radius:6px;border:1px solid rgba(91,145,178,.5)}#hbShotsReview .hb-tag.new{border-color:#35d39a;color:#35d39a}#hbShotsReview .hb-tag.check,#hbShotsReview .hb-tag.failed{border-color:#ffb84d;color:#ffb84d}#hbShotsReview .hb-shot-fields{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:6px}#hbShotsReview .hb-shot-fields label{display:grid;gap:3px;font-size:.62rem}#hbShotsReview .hb-shot-fields input:not([type=checkbox]){width:100%;box-sizing:border-box;min-height:38px;border-radius:8px;border:1px solid rgba(91,145,178,.5);background:#061018;color:#fff;font:700 .85rem Arial,sans-serif;padding:6px 8px}#hbShotsReview button.hb-shot-fix{background:none;border:0;color:inherit;text-decoration:underline;font-size:.68rem;padding:8px 8px 8px 0;min-height:36px}#hbShotsReview .hb-shot-list{max-height:56vh;overflow:auto}';
- function review(shots,records,head,me){
+ function review(shots,records,head,me,previews=null){
   return new Promise(resolve=>{
    document.getElementById('hbShotsReview')?.remove();
    const box=document.createElement('div'),open=new Set(),tz=zone();box.id='hbShotsReview';box.className='hb-read-review';box.setAttribute('role','dialog');box.setAttribute('aria-modal','true');box.setAttribute('aria-label','Check your screenshots');document.body.append(box);
@@ -370,7 +419,7 @@
     const plan=planOf(shots,records),order={check:0,failed:1,new:2,saved:3,skip:4,off:5},rows=plan.items.map((item,i)=>({item,shot:shots[i]})).sort((a,b)=>order[a.item.status]-order[b.item.status]),top=box.querySelector('.hb-shot-list')?.scrollTop||0;
     box.innerHTML='<style>'+STYLE+'</style><div class="hb-read-card"><h3>Check your screenshots</h3><p class="hb-read-note" role="status">'+esc(summary(plan))+(head?' '+esc(head):'')+' Nothing is saved until you tap Save.</p><div class="hb-shot-list">'+rows.map(({item,shot:s})=>{
      const fields=s.reading&&!s.skip?(FIELDS[s.reading.screen]?.(s)||[]):[],show=open.has(s.id)||item.needsTime||item.guess;
-     return'<div class="hb-shot">'+(s.thumb?'<img alt="" src="'+s.thumb+'">':'<span></span>')+'<div><div class="hb-shot-top"><input type="checkbox" data-on="'+s.id+'" aria-label="Include '+esc(TITLE[item.kind])+'"'+(s.skip||item.status==='check'&&!item.adds||!s.reading?'':' checked')+(s.reading?'':' disabled')+'><b>'+esc((APP[s.reading?.app]?APP[s.reading.app]+' ':'')+(TITLE[item.kind]||'Picture').toLowerCase().replace(/^./,c=>APP[s.reading?.app]?c:c.toUpperCase()))+'</b><span class="hb-tag '+item.status+'">'+BADGE[item.status]+'</span></div>'+item.lines.map(l=>'<p>'+esc(l)+'</p>').join('')+
+     return'<div class="hb-shot">'+(s.thumb?'<img alt="" src="'+s.thumb+'">':'<span data-thumb="'+s.id+'"></span>')+'<div><div class="hb-shot-top"><input type="checkbox" data-on="'+s.id+'" aria-label="Include '+esc(TITLE[item.kind])+'"'+(s.skip||item.status==='check'&&!item.adds||!s.reading?'':' checked')+(s.reading?'':' disabled')+'><b>'+esc((APP[s.reading?.app]?APP[s.reading.app]+' ':'')+(TITLE[item.kind]||'Picture').toLowerCase().replace(/^./,c=>APP[s.reading?.app]?c:c.toUpperCase()))+'</b><span class="hb-tag '+item.status+'">'+BADGE[item.status]+'</span></div>'+item.lines.map(l=>'<p>'+esc(l)+'</p>').join('')+
       (show?'<div class="hb-shot-fields"><label>Picture taken<input type="datetime-local" data-time="'+s.id+'" value="'+localInput(s.at,tz)+'"></label>'+fields.map(f=>field(s,f,item.guess)).join('')+'</div>':fields.length?'<button type="button" class="hb-shot-fix" data-fix="'+s.id+'">Fix a number</button>':'')+'</div></div>';}).join('')+
      '</div><div class="hb-read-actions"><button type="button" id="hbShotsCancel">Cancel</button><button type="button" id="hbShotsSave" class="primary-action"'+(plan.items.some(i=>i.adds||['saved','skip'].includes(i.status))?'':' disabled')+'>'+(plan.counts.earnings+plan.counts.trips+plan.counts.fills+plan.counts.odometers+plan.counts.surge?'Save':'Done')+'</button></div></div>';
     const list=box.querySelector('.hb-shot-list');list.scrollTop=top;
@@ -385,6 +434,8 @@
      try{const text=await save(shots,me);box.remove();resolve(text);}catch(error){draw();const n=box.querySelector('.hb-read-note');n.textContent=error.message||'That could not be saved. Try again.';}};
    };
    draw();
+   // Late pictures drop into place without redrawing, so a number being typed is not lost.
+   previews?.((id,src)=>{const s=shots.find(x=>x.id===id);if(!s||!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(src||''))return;s.thumb=src;const slot=box.querySelector('[data-thumb="'+s.id+'"]');if(slot){const img=new Image();img.alt='';img.src=src;slot.replaceWith(img);}});
   });
  }
 
@@ -396,8 +447,9 @@
   if(plan.ledger.length)await attempt('earnings',()=>b.saveEarnings(plan.ledger,{source:'csv'}));
   if(plan.trips.length)await attempt('trips',()=>b.saveDispatchTrips(plan.trips));
   const fills=[...plan.fills,...plan.fillUpdates];if(fills.length)await attempt('gas fill-ups',()=>b.saveFuelFills(fills));
+  if(plan.odometers.length)await attempt('odometer readings',()=>b.evaluateDispatch({operation:'miles',action:'save',rows:plan.odometers}));
   if(plan.surge.length){await attempt('surge readings',()=>b.saveSurgeObservations(plan.surge.flatMap(s=>s.rows)));}
-  if(!failed.length||failed.length<[plan.ledger,plan.trips,fills,plan.surge].filter(x=>x.length).length){
+  if(!failed.length||failed.length<[plan.ledger,plan.trips,fills,plan.odometers,plan.surge].filter(x=>x.length).length){
    // The phone shows only what the account really holds; the rest is offered again.
    const merge=(key,id,rows)=>{const list=read(key,[]),have=new Set(list.map(r=>String(r?.[id])));write(key,[...list,...rows.filter(r=>!have.has(String(r[id])))]);};
    if(!failed.includes('earnings')&&plan.ledger.length)merge('homeBaseLedger','id',plan.ledger);
@@ -406,7 +458,7 @@
    document.dispatchEvent(new Event('homebase:device-data-changed'));try{if(typeof updateEarnings==='function')updateEarnings();}catch{}
   }
   if(failed.length)throw Error('Your '+failed.join(' and ')+' could not be saved. Everything else is in. Tap Save to try those again; nothing will be added twice.');
-  const log=read(LOG,{}),files=log.owner===me.id?log.files||{}:{};for(const [i,item] of plan.items.entries())if(shots[i].hash&&['new','saved','skip'].includes(item.status))files[shots[i].hash]=Date.now();
+  const log=read(LOG,{}),files=log.owner===me.id?log.files||{}:{};for(const [i,item] of plan.items.entries())if(['new','saved','skip'].includes(item.status)){shots[i].filed=true;if(shots[i].hash)files[shots[i].hash]=Date.now();}
   write(LOG,{owner:me.id,files:Object.fromEntries(Object.entries(files).sort((x,y)=>y[1]-x[1]).slice(0,4000))});
   return summary(plan).replace(/^New:/,'Saved:').replace('Nothing new to add.','Nothing new to add. Your records are up to date.');
  }
@@ -414,7 +466,7 @@
  function mount(rootEl){
   if(!rootEl||rootEl.querySelector('#hbShots'))return;
   const s=document.createElement('section'),st=window.HomeBaseInternalAI?.planStatus?.(),left=st&&Number.isFinite(Number(st.daily_images))?Math.max(0,Number(st.daily_images)-(Number(st.images_today)||0)):null;s.id='hbShots';s.className='workspace-section';
-  s.innerHTML='<h3>ADD DRIVING SCREENSHOTS</h3><p class="earnings-data-note">Choose up to '+MAX_FILES+' at once: Uber, Empower, surge maps, gas receipts and odometer photos. Home Base AI skips what you already saved and shows you the list before filing anything. The pictures are not kept.'+(left!==null?' '+plural(left,'AI reading')+' left today.':'')+'</p>'+
+  s.innerHTML='<h3>ADD DRIVING SCREENSHOTS</h3><p class="earnings-data-note">Choose up to '+MAX_FILES+' at once: Uber, Empower, surge maps, gas receipts and your odometer. Home Base AI skips what you already saved and shows you the list before filing anything. The pictures are not kept.'+(left!==null?' '+plural(left,'AI reading')+' left today.':'')+'</p>'+
    '<label class="csv-upload"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5M4 15v5h16v-5"/></svg><div><b>Add driving screenshots</b><span>Uber · Empower · Lyft · gas · odometer</span></div><em>CHOOSE</em><input id="hbShotsInput" type="file" accept="image/*" multiple></label><p class="earnings-data-note" id="hbShotsStatus" role="status" aria-live="polite"></p>';
   // First thing on Earnings: it is what a driver does after a shift, and the screen below is long.
   const anchor=rootEl.querySelector('#hbWeeklyReport'),hero=rootEl.querySelector('.dashboard-hero');if(anchor)anchor.before(s);else if(hero)hero.after(s);else rootEl.prepend(s);
@@ -426,5 +478,5 @@
   const hook=()=>{if(typeof window.renderEarningsPanel!=='function')return false;const base=window.renderEarningsPanel;window.renderEarningsPanel=function(...args){const out=base.apply(this,args);try{const el=document.getElementById('workspaceContent');if(el?.querySelector('#earningsCsv'))mount(el);}catch{}return out;};return true;};
   if(!hook())window.addEventListener('load',hook,{once:true});
  }
- return{MAX_FILES,planBatch,summary,captureTime,clockAgrees,pictureTime,nameTime,printedDay,dayInWeek,appDay,phoneReading,add,mount};
+ return{MAX_FILES,reviewRead,fileSure,sureOnly,planBatch,summary,captureTime,clockAgrees,pictureTime,nameTime,printedDay,dayInWeek,appDay,phoneReading,add,mount};
 });

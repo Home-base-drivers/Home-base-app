@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
+<title>Home Base and Dropbox</title>
+<link rel="icon" href="favicon.svg">
+<style>
+:root{--bg:#0a1b2b;--panel:#12344d;--ink:#e8f1f8;--muted:#a9c1d3;--accent:#4fd0ee}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--ink);font:17px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{width:min(440px,100%);padding:28px 20px;text-align:center}
+img{width:96px;height:96px;border-radius:22px}h1{font-size:1.5rem;line-height:1.2;margin:.8em 0 .4em}p{color:var(--muted);margin:.4em 0}
+a{display:block;margin-top:22px;padding:14px;border-radius:12px;background:var(--accent);color:#062033;font-weight:700;text-decoration:none}
+</style></head>
+<body><main>
+<img src="icon-192.png" alt="Home Base">
+<h1 id="title">Back to Home Base</h1>
+<p id="text">Open Home Base and look under Earnings to see your Dropbox connection.</p>
+<a href="./">Open Home Base</a>
+</main>
+<script>
+// Only one of these fixed messages is ever shown; nothing from the address is written to the page.
+const M={connected:['Dropbox is connected','Go back to Home Base, open Earnings, and follow the short phone setup. You can close this page. If you did not start this in Home Base, remove Home Base in Dropbox under Connected apps.'],
+ declined:['Nothing was connected','You chose not to connect Dropbox. You can turn it on any time under Earnings.'],
+ expired:['That link has run out','Go back to Home Base and tap Connect Dropbox again.'],
+ 'in-use':['That Dropbox is already in use','It is connected to another Home Base account. Disconnect it there first, or use a different Dropbox.'],
+ failed:['Dropbox did not connect','Go back to Home Base and tap Connect Dropbox again in a moment.']};
+const m=M[new URLSearchParams(location.search).get('result')];
+if(m){document.getElementById('title').textContent=m[0];document.getElementById('text').textContent=m[1];}
+history.replaceState(null,'',location.pathname);
+</script>
+</body></html>
