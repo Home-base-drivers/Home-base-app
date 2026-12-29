@@ -41,6 +41,7 @@ Choose the screen:
 - surge_alerts: Empower notifications like "Surging $9 Rosemont" (kind alert, app empower). Skip "average suggested surge" lines.
 - fuel_receipt: a pump receipt, gas-app receipt or fuel purchase.
 - odometer: a car dashboard showing total miles.
+A screenshot of a photo or of the camera counts as what the photo shows: read the receipt or the dashboard in it.
 - other: anything else, such as turn-by-turn navigation, a trip offer, a message or a settings page.
 Leave out every list that does not belong to the screen.
 Never return rider names, street addresses, phone numbers, card digits, account or invoice numbers.

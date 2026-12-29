@@ -14,7 +14,7 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f-]{27}$/i;
 const ids=v=>Array.isArray(v)?[...new Set(v)].filter(x=>UUID.test(x)).slice(0,100):[];
 
 export function dropboxHandler({env,store,authenticate,reader,background=p=>p,fetchImpl=fetch,log=d=>console.error(JSON.stringify({event:'homebase_dropbox',...d}))}){
- const key=env('DROPBOX_APP_KEY'),secret=env('DROPBOX_APP_SECRET'),folder=env('DROPBOX_FOLDER_NAME')||'Home Base Drivers',self=env('SUPABASE_URL')+'/functions/v1/dropbox',configured=!!(key&&secret&&reader);
+ const key=env('DROPBOX_APP_KEY'),secret=env('DROPBOX_APP_SECRET'),folder=env('DROPBOX_FOLDER_NAME')||'Home Base Drivers',shortcut=/^https:\/\/www\.icloud\.com\/shortcuts\/[0-9a-f]{32}$/.test(env('DROPBOX_IPHONE_SHORTCUT')||'')?env('DROPBOX_IPHONE_SHORTCUT'):null,self=env('SUPABASE_URL')+'/functions/v1/dropbox',configured=!!(key&&secret&&reader);
  const dropbox=configured?makeDropbox({key,secret,fetchImpl}):null;
  // Another run is asked for the way Dropbox asks: a signed notice to this same address.
  const nudge=async account=>{const body=JSON.stringify({list_folder:{accounts:[account]}});await fetchImpl(self,{method:'POST',headers:{'Content-Type':'application/json','X-Dropbox-Signature':await signNotice(body,secret)},body}).catch(()=>{});};
@@ -57,7 +57,7 @@ export function dropboxHandler({env,store,authenticate,reader,background=p=>p,fe
    const c=await store.counts(user.id);
    // Opening the app is a second chance for anything a notice missed or a daily limit held back.
    if(link.status==='connected')background(work(user.id,link.account_id));
-   return json({configured:true,connected:link.status==='connected',reconnect:link.status==='reconnect',folder,...c,paused:link.paused||null,synced_at:link.synced_at});
+   return json({configured:true,connected:link.status==='connected',reconnect:link.status==='reconnect',folder,...(shortcut?{shortcut}:{}),...c,paused:link.paused||null,synced_at:link.synced_at});
   }
   if(!link)return json({error:'Connect Dropbox first.',code:'not_connected'},409);
   if(p.action==='readings')return json({shots:await store.ready(user.id,80)});

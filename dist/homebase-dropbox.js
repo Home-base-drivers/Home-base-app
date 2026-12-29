@@ -16,25 +16,36 @@
  // One plain line for where things stand.
  function statusLine(s){
   if(s.reconnect)return'Dropbox needs you to connect again. Nothing was lost.';
-  const wait=s.waiting>0?(PAUSED[s.paused]?PAUSED[s.paused](s.waiting):pics(s.waiting)+' being read now.'):'',ready=s.ready>0?pics(s.ready)+' read and ready to check.':'',bad=s.failed>0?pics(s.failed)+' could not be read. Add '+(s.failed===1?'it':'them')+' by hand above.':'';
-  return[ready,wait,bad].filter(Boolean).join(' ')||'Connected. New screenshots show up here by themselves.';
+  const wait=s.waiting>0?(PAUSED[s.paused]?PAUSED[s.paused](s.waiting):pics(s.waiting)+' being read now.'):'',ready=s.ready>0?pics(s.ready)+' read and ready to check.':'',bad=s.failed>0?pics(s.failed)+' could not be read. Add '+(s.failed===1?'it':'them')+' by hand below.':'';
+  return[ready,wait,bad].filter(Boolean).join(' ')||'Connected. New pictures show up here by themselves.';
  }
  const isAndroid=()=>typeof navigator!=='undefined'&&/android/i.test(navigator.userAgent);
- function setup(folder,android){
-  const where='<b>Apps &rsaquo; '+esc(folder)+'</b>',iphone='<li>Get the free <b>Dropbox</b> app and sign in to the Dropbox you connected here.</li><li>Open <b>Shortcuts</b>, tap <b>Automation</b>, then <b>+</b>. Pick <b>Time of Day</b>, a time you are usually home, <b>Daily</b> and <b>Run Immediately</b>.</li><li>Tap <b>New Blank Automation</b> and add <b>Find Photos</b>. Set <b>Album</b> is <b>Screenshots</b>, and <b>Date Taken</b> is in the last <b>1 day</b>.</li><li>Add <b>Save to Dropbox</b> (or <b>Save File</b>, with Dropbox picked) and choose the folder '+where+'. Turn off <b>Ask Where to Save</b>.</li><li>Tap the play button once to try it. Your screenshots show up here a few minutes later.</li>',
-   droid='<li>Get <b>Autosync for Dropbox</b> from the Play Store and sign in to the Dropbox you connected here.</li><li>Add one folder pair. On the phone pick your <b>Screenshots</b> folder. In Dropbox pick '+where+'.</li><li>Set it to <b>upload only</b>, so nothing on your phone is changed.</li><li>Take a screenshot to try it. It shows up here a few minutes later.</li>';
-  const part=(title,steps,open)=>'<details class="earnings-fallback"'+(open?' open':'')+'><summary>'+title+'</summary><ol class="earnings-data-note" style="padding-left:18px;font-size:13px">'+steps+'</ol></details>';
-  return'<p class="earnings-data-note" style="font-size:13px">One more thing, on your phone: tell it to copy screenshots into that folder. You do this once.</p>'+(android?part('Set up my Android phone',droid,true)+part('Set up an iPhone',iphone,false):part('Set up my iPhone',iphone,true)+part('Set up an Android phone',droid,false));
+ // An owner can share the finished iPhone shortcut; then drivers add it in one tap.
+ const SHORTCUT=/^https:\/\/www\.icloud\.com\/shortcuts\/[0-9a-f]{32}$/;
+ function steps(folder,phone,shortcut){
+  const where='<b>Apps &rsaquo; '+esc(folder)+'</b>',app='Get the free <b>Dropbox</b> app and sign in to the Dropbox you connected to Home Base.',pick='Pick <b>Time of Day</b>, a time you are usually home, <b>Daily</b> and <b>Run Immediately</b>.';
+  if(phone==='android')return['Get <b>Autosync for Dropbox</b> from the Play Store and sign in to the Dropbox you connected to Home Base.','Add one folder pair. On the phone pick your <b>Screenshots</b> folder. In Dropbox pick '+where+'.','Set it to <b>upload only</b>, so nothing on your phone is changed.','Take a screenshot to try it. It shows up in Home Base a few minutes later.'];
+  if(SHORTCUT.test(shortcut||''))return[app,'<a href="'+shortcut+'" target="_blank" rel="noopener">Add the Home Base shortcut</a>. When it asks where to save, choose '+where+'.','Open <b>Shortcuts</b>, tap <b>Automation</b>, then <b>+</b>. '+pick+' Then choose the Home Base shortcut.','Run it once to try it. Your screenshots show up in Home Base a few minutes later.'];
+  return[app,'Open <b>Shortcuts</b>, tap <b>Automation</b>, then <b>+</b>. '+pick,'Tap <b>New Blank Automation</b> and add <b>Find Photos</b>. Set <b>Album</b> is <b>Screenshots</b>, and <b>Date Taken</b> is in the last <b>1 day</b>.','Add <b>Save to Dropbox</b> (or <b>Save File</b>, with Dropbox picked) and choose the folder '+where+'. Turn off <b>Ask Where to Save</b>.','Tap the play button once to try it. Your screenshots show up in Home Base a few minutes later.'];
  }
+ function setup(folder,android,shortcut){
+  const part=(title,phone,open)=>'<details class="earnings-fallback"'+(open?' open':'')+'><summary>'+title+'</summary><ol class="earnings-data-note" style="padding-left:18px;font-size:13px"><li>'+steps(folder,phone,shortcut).join('</li><li>')+'</li></ol></details>';
+  return'<p class="earnings-data-note" style="font-size:13px">One more thing, on your phone: tell it to copy screenshots into that folder. You do this once.</p>'+(android?part('Set up my Android phone','android',true)+part('Set up an iPhone','iphone',false):part('Set up my iPhone','iphone',true)+part('Set up an Android phone','android',false));
+ }
+ // What to take every shift. Everything is a screenshot, so one phone setup covers all of it and no
+ // other photo ever leaves the phone. Shown here and in the lesson (tracking.html).
+ const SHIFT=[['Start','Your odometer. Take a photo of the dashboard, open it, and take a screenshot of it.'],['Gas','The pump receipt, the same way. The odometer too, if you want miles per gallon.'],['Finish','Your odometer again. The miles in between are your shift.'],['Uber','The day total, then the trip list. The list is where your trip miles come from.'],['Empower','The Daily list. It shows pay, rides and miles.']];
+ const LESSON='<p class="earnings-data-note" style="font-size:13px"><a href="tracking.html" target="_blank" rel="noopener">Learn it in five steps</a></p>';
+ const shiftList=()=>'<details class="earnings-fallback"><summary>What to take every shift</summary><ul class="earnings-data-note" style="padding-left:18px;font-size:13px">'+SHIFT.map(([t,x])=>'<li><b>'+t+':</b> '+x+'</li>').join('')+'</ul></details>';
  const line=(text,id='')=>'<p class="earnings-data-note" style="font-size:13px"'+(id?' id="'+id+'"':'')+' role="status" aria-live="polite">'+text+'</p>';
  // The card for a status. Pure, so it can be tested without a phone.
  function card(s,{android=false,message=''}={}){
   if(!s?.configured)return'';
-  const head='<h3>AUTOMATIC SCREENSHOTS</h3>',say=message?line(esc(message),'hbDropboxSay'):'<p id="hbDropboxSay" class="earnings-data-note" style="font-size:13px" role="status" aria-live="polite"></p>';
-  if(!s.connected&&!s.reconnect)return head+'<p class="earnings-data-note" style="font-size:13px">Skip the uploading. Connect your own Dropbox and your phone can send its screenshots here by itself. Home Base AI reads them, and you check the list before anything is saved.</p><p class="earnings-data-note" style="font-size:13px">Home Base gets <b>one folder</b> in your Dropbox and cannot see anything else there, your other photos included. A free Dropbox works. Each picture uses one of your plan\'s screenshot readings.</p><button type="button" class="primary-action" data-dropbox="connect">Connect Dropbox</button>'+say+'<p class="earnings-data-note">Home Base is not affiliated with Dropbox.</p>';
+  const head='<h3>TRACK YOUR DRIVING AUTOMATICALLY</h3>',say=message?line(esc(message),'hbDropboxSay'):'<p id="hbDropboxSay" class="earnings-data-note" style="font-size:13px" role="status" aria-live="polite"></p>';
+  if(!s.connected&&!s.reconnect)return head+'<p class="earnings-data-note" style="font-size:13px">Take a screenshot, and that is it. Your phone sends it through your own Dropbox, Home Base AI reads your earnings, gas and miles from it, and you check the list before anything is saved.</p><p class="earnings-data-note" style="font-size:13px">Home Base gets <b>one folder</b> in your Dropbox and cannot see anything else there, your other photos included. A free Dropbox works. You do not need a Claude account: Home Base AI does the reading, and each picture uses one of your plan\'s screenshot readings.</p>'+LESSON+'<button type="button" class="primary-action" data-dropbox="connect">Connect Dropbox</button>'+say+'<p class="earnings-data-note">Home Base is not affiliated with Dropbox.</p>';
   return head+line(esc(statusLine(s)))+(s.reconnect?'<button type="button" class="primary-action" data-dropbox="connect">Connect again</button>':'')+
    (s.ready>0?'<button type="button" class="primary-action" data-dropbox="check">Check '+pics(Math.min(s.ready,80))+'</button>':'')+say+
-   (s.synced_at&&(s.ready||s.waiting||s.used)?'<details class="earnings-fallback"><summary>Phone setup and Dropbox</summary>':'')+setup(s.folder||'Home Base Drivers',android)+
+   (s.synced_at&&(s.ready||s.waiting||s.used)?'<details class="earnings-fallback"><summary>Phone setup and Dropbox</summary>':'')+shiftList()+setup(s.folder||'Home Base Drivers',android,s.shortcut)+LESSON+
    '<div class="earnings-options-actions">'+(s.ready>0||s.failed>0?'<button type="button" data-dropbox="clear">Clear this list</button>':'')+'<button type="button" data-dropbox="disconnect">Disconnect Dropbox</button></div><p class="earnings-data-note">Your pictures stay in your Dropbox. Home Base keeps only the driving numbers. You can delete the pictures there any time after they are read.</p>'+
    (s.synced_at&&(s.ready||s.waiting||s.used)?'</details>':'');
  }
@@ -81,14 +92,14 @@
  }
  function mount(rootEl){
   if(!rootEl||rootEl.querySelector('#hbDropbox'))return;const by=rootEl.querySelector('#hbShots');if(!by)return;
-  const s=document.createElement('section');s.id='hbDropbox';s.className='workspace-section';s.hidden=true;by.after(s);polls=0;draw();refresh();
+  const s=document.createElement('section');s.id='hbDropbox';s.className='workspace-section';s.hidden=true;by.before(s);polls=0;draw();refresh();
  }
  if(typeof window!=='undefined'&&typeof document!=='undefined'){
   const hook=()=>{if(typeof window.renderEarningsPanel!=='function')return false;const base=window.renderEarningsPanel;window.renderEarningsPanel=function(...args){const out=base.apply(this,args);try{mount(document.getElementById('workspaceContent'));}catch{}return out;};return true;};
-  // homebase-shots.js adds its card first; this one goes under it.
+  // homebase-shots.js adds its card first. This is the usual way to track, so it goes on top.
   const start=()=>{if(!hook())window.addEventListener('load',hook,{once:true});};if(document.readyState==='complete')start();else window.addEventListener('load',start,{once:true});
   // Coming back from Dropbox, or opening the app after a shift.
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){polls=0;message=message==='Finish in Dropbox, then come back here.'?'':message;refresh();}});
  }
- return{card,statusLine,mount,refresh};
+ return{card,statusLine,steps,SHIFT,mount,refresh};
 });

@@ -62,9 +62,25 @@ test('one reader at a time, and a change during a run asks for another', async (
   });
 });
 
+test('the miles log: a driver sees, adds and removes only their own readings', async () => {
+  const add = "insert into public.odometer_readings(reading_id,read_at,odometer) values ('r1','2026-06-09T13:00:00Z',50000)";
+  for (const u of [alice, bob]) await as('authenticated', u, () => db.query(add));
+  await as('authenticated', alice, async () => {
+    assert.deepEqual((await rows('select user_id from public.odometer_readings')).map(r => r.user_id), [alice]);
+    await assert.rejects(db.query("insert into public.odometer_readings(user_id,reading_id,read_at,odometer) values ($1,'x',now(),1)", [bob]), { code: '42501' });
+    await assert.rejects(db.query('update public.odometer_readings set odometer=1'), { code: '42501' });
+    await assert.rejects(db.query("insert into public.odometer_readings(reading_id,read_at,odometer) values ('r2',now(),0)"), { code: '23514' });
+    await db.query('delete from public.odometer_readings');
+    await db.query(add);
+  });
+  await as('anon', null, () => assert.rejects(db.query('select * from public.odometer_readings'), { code: '42501' }));
+  assert.equal((await rows('select 1 from public.odometer_readings')).length, 2);
+});
+
 test('clearing cloud data forgets the connection and its readings, for that driver only', async () => {
   await as('authenticated', alice, async () => { await db.query('select public.delete_my_home_base_data()'); });
   assert.deepEqual(await rows('select user_id from public.dropbox_links union all select user_id from public.dropbox_shots'), [{ user_id: bob }, { user_id: bob }]);
+  assert.deepEqual(await rows('select user_id from public.odometer_readings'), [{ user_id: bob }]);
   await db.query('delete from auth.users where id=$1', [bob]);
   assert.equal((await rows('select 1 from public.dropbox_shots')).length, 0);
 });

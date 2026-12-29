@@ -89,8 +89,8 @@
  // shots: [{id,at,sure,reading,skip}] in the order they were taken or picked. existing: the driver's
  // saved rows (phone and account together). Pure: returns the rows to add and one line per picture.
  function planBatch(shots,existing={},{tz=TZ,now=Date.now(),surge=null,market='Baltimore'}={}){
-  const gross=(existing.ledger||[]).filter(r=>r&&r.payType!=='payout'&&Number.isFinite(num(r.earnings))),ledger=gross.slice(),out={ledger:[],trips:[],fills:[],fillUpdates:[],surge:[],items:[]};
-  const ids=new Set([...(existing.ledger||[]).map(r=>String(r?.id)),...(existing.trips||[]).map(r=>String(r?.record_id)),...(existing.fills||[]).map(r=>String(r?.fillId))]);
+  const gross=(existing.ledger||[]).filter(r=>r&&r.payType!=='payout'&&Number.isFinite(num(r.earnings))),ledger=gross.slice(),out={ledger:[],trips:[],fills:[],fillUpdates:[],odometers:[],surge:[],items:[]};
+  const ids=new Set([...(existing.ledger||[]).map(r=>String(r?.id)),...(existing.trips||[]).map(r=>String(r?.record_id)),...(existing.fills||[]).map(r=>String(r?.fillId)),...(existing.odometers||[]).map(r=>String(r?.readingId))]);
   const unique=base=>{let id=base,n=2;while(ids.has(id))id=base+'-'+n++;ids.add(id);return id;};
   const items=new Map(shots.map(s=>[s.id,{id:s.id,status:'skip',kind:s.reading?.screen||'other',lines:[]}]));
   const rank={skip:0,saved:1,new:2,check:3};
@@ -256,18 +256,32 @@
    const p=x.at===null?null:parts(x.at,tz),fill={fillId:unique('fill-'+x.day.replace(/-/g,'')+(p?'-'+pad(p.h)+pad(p.m):'')),date:x.day,filledAt:x.at===null?null:new Date(x.at).toISOString(),timeNote:null,gallons:x.gallons,totalCost:x.total,pricePerGallon:x.price??(x.gallons?Math.round(x.total/x.gallons*1000)/1000:null),odometer:x.odometer,fullTank:x.full!==false,personal:x.personal===true,source:'screenshot',note:'Read by Home Base AI from the receipt'};
    out.fills.push(fill);fills.push(Object.assign(Object.create(fill),{_at:x.at,_new:fill}));say(x.shot,'new','Gas on '+pretty(x.day)+(x.at!==null?' at '+clockText(x.at,tz):'')+': '+money(x.total)+(x.gallons?' for '+x.gallons+' gallons':'')+'.');
   }
-  for(const o of odometers){
-   const readings=fills.filter(f=>f.odometer),when=f=>f._at??zoned(f.date,12,0,tz);
-   if(readings.some(f=>f.odometer===o.miles)){say(o.shot,'saved','Odometer '+o.miles.toLocaleString('en-US')+' is already saved.');continue;}
-   const near=fills.filter(f=>!f.odometer&&(f._at!==null?Math.abs(f._at-o.at)<=90*MIN:f.date===o.day)).sort((a,b)=>Math.abs(when(a)-o.at)-Math.abs(when(b)-o.at))[0];
-   if(!near){say(o.shot,'check','Odometer '+o.miles.toLocaleString('en-US')+': no gas fill-up near this time to put it with. Add the receipt in the same batch.');continue;}
-   const before=readings.filter(f=>when(f)<when(near)).sort((a,b)=>when(b)-when(a))[0],after=readings.filter(f=>when(f)>when(near)).sort((a,b)=>when(a)-when(b))[0];
-   if((before&&o.miles<before.odometer)||(after&&o.miles>after.odometer)){say(o.shot,'check','Odometer '+o.miles.toLocaleString('en-US')+' does not fit between your other readings. Check the number.');continue;}
-   if(near._new)near._new.odometer=o.miles;else{const {_at,...f}=near;out.fillUpdates.push({...f,odometer:o.miles});}
-   near.odometer=o.miles;say(o.shot,'new','Odometer '+o.miles.toLocaleString('en-US')+' added to the '+pretty(near.date)+' fill-up.');
+  // Miles log: a reading with no fill-up beside it is kept on its own. existing.odometers is null
+  // while the server has no miles log yet; then a reading can only go with a fill-up.
+  const milesLog=Array.isArray(existing.odometers),when=f=>f._at??zoned(f.date,12,0,tz),workDay=ms=>appDay('Uber',ms,tz),
+   marks=[...fills.filter(f=>f.odometer).map(f=>({at:when(f),miles:f.odometer,noTime:f._at===null&&f.date})),...(existing.odometers||[]).map(o=>({at:Date.parse(o.readAt),miles:num(o.odometer)}))].filter(m=>Number.isFinite(m.at)&&m.miles>0);
+  const misfit=(at,miles)=>{
+   // A fill-up with only a date cannot say which came first that day.
+   const known=marks.filter(m=>m.noTime!==dayKey(at,tz)),before=known.filter(m=>m.at<=at).sort((a,b)=>b.at-a.at)[0],after=known.filter(m=>m.at>at).sort((a,b)=>a.at-b.at)[0],most=(a,b)=>1200*Math.max(1,Math.ceil((b-a)/(24*HOUR)));
+   return!!((before&&(miles<before.miles||miles-before.miles>most(before.at,at)))||(after&&(miles>after.miles||after.miles-miles>most(at,after.at))));
+  };
+  for(const o of odometers.sort((a,b)=>a.at-b.at)){
+   const name='Odometer '+o.miles.toLocaleString('en-US');
+   // Parked at the same number overnight, it is both yesterday's last reading and today's first.
+   if(marks.some(m=>m.miles===o.miles&&(!milesLog||workDay(m.at)===workDay(o.at)))){say(o.shot,'saved',name+' is already saved.');continue;}
+   // With a miles log, only a photo taken right at the pump goes with the fill-up.
+   const alone=odometers.filter(x=>x.day===o.day).length===1,near=fills.filter(f=>!f.odometer&&(f._at!==null?Math.abs(f._at-o.at)<=(milesLog?30:90)*MIN:f.date===o.day&&(!milesLog||alone))).sort((a,b)=>Math.abs(when(a)-o.at)-Math.abs(when(b)-o.at))[0];
+   if(!near&&!milesLog){say(o.shot,'check',name+': no gas fill-up near this time to put it with. Add the receipt in the same batch.');continue;}
+   if(misfit(near?when(near):o.at,o.miles)&&!(o.shot.confirmed&&!near)){say(o.shot,'check',name+' does not fit between your other readings. Check the number.'+(near?'':' If it is right, for example in another car, tick it.'));continue;}
+   marks.push({at:near?when(near):o.at,miles:o.miles});
+   if(near){if(near._new)near._new.odometer=o.miles;else{const {_at,...f}=near;out.fillUpdates.push({...f,odometer:o.miles});}
+    near.odometer=o.miles;say(o.shot,'new',name+' added to the '+pretty(near.date)+' fill-up.');continue;}
+   const p=parts(o.at,tz);out.odometers.push({readingId:unique('odo-'+p.key.replace(/-/g,'')+'-'+pad(p.h)+pad(p.m)),readAt:new Date(o.at).toISOString(),odometer:o.miles,source:'screenshot'});
+   const others=marks.filter(m=>workDay(m.at)===workDay(o.at)&&m.miles<=o.miles).map(m=>m.miles),driven=o.miles-Math.min(...others);
+   say(o.shot,'new',name+' at '+clockText(o.at,tz)+' '+pretty(p.key)+(driven>0?': '+plural(driven,'mile')+' driven that day so far.':odometers.some(x=>x.miles>o.miles&&workDay(x.at)===workDay(o.at))?'.':'. Take one more when you finish, and the miles in between are your shift.'));
   }
   delete out._surge;delete out._alerts;out.items=shots.map(s=>{const i=items.get(s.id);if(s.skip)return{...i,status:'off',lines:['Left out.']};if(!s.reading)return{...i,status:'failed',lines:[s.error||'Not read yet.']};if(!i.lines.length)i.lines.push(i.status==='saved'?'Already saved.':'Nothing to log.');return i;});
-  out.counts={earnings:out.ledger.length,trips:out.trips.length,fills:out.fills.length,odometers:out.fillUpdates.length,surge:out.surge.reduce((n,s)=>n+s.rows.length,0),added:r2(out.ledger.reduce((s,r)=>s+r.earnings,0))};
+  out.counts={earnings:out.ledger.length,trips:out.trips.length,fills:out.fills.length,odometers:out.fillUpdates.length+out.odometers.length,surge:out.surge.reduce((n,s)=>n+s.rows.length,0),added:r2(out.ledger.reduce((s,r)=>s+r.earnings,0))};
   return out;
  }
  function summary(plan){
@@ -293,9 +307,10 @@
  function shrink(file,max=1600){return new Promise((ok,bad)=>{const url=URL.createObjectURL(file),img=new Image();img.onload=()=>{try{const k=Math.min(1,max/Math.max(img.naturalWidth,img.naturalHeight)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(img.naturalWidth*k));c.height=Math.max(1,Math.round(img.naturalHeight*k));c.getContext('2d').drawImage(img,0,0,c.width,c.height);ok(c.toDataURL('image/jpeg',.88));}catch(e){bad(e);}finally{URL.revokeObjectURL(url);}};img.onerror=()=>{URL.revokeObjectURL(url);bad(Error('That picture could not be opened.'));};img.src=url;});}
  async function savedRecords(b){
   const all=[];for(let offset=0;;offset+=500){const page=await b.listEarnings({offset});all.push(...page);if(page.length<500)break;}
-  const [trips,fills,surge]=await Promise.all([b.listDispatchTrips(),b.listFuelFills(),b.listSurgeObservations?.()||[]]);
+  // An older server has no miles log: readings stays null and odometer photos go with fill-ups only.
+  const [trips,fills,surge,miles]=await Promise.all([b.listDispatchTrips(),b.listFuelFills(),b.listSurgeObservations?.()||[],b.evaluateDispatch?.({operation:'miles',action:'list'}).catch(()=>null)]);
   const union=(cloud,phone,key)=>{const m=new Map(cloud.map(r=>[String(r[key]),r]));for(const r of phone)if(r?.[key]&&!m.has(String(r[key])))m.set(String(r[key]),r);return[...m.values()];};
-  return{ledger:union(all,read('homeBaseLedger',[]),'id'),trips:union(trips,read('homeBaseTripRows',[]),'record_id'),fills,surge};
+  return{ledger:union(all,read('homeBaseLedger',[]),'id'),trips:union(trips,read('homeBaseTripRows',[]),'record_id'),fills,surge,odometers:Array.isArray(miles?.readings)?miles.readings:null};
  }
  function surgeTools(){const S=window.HomeBaseSurgeUpload,H=window.HomeBaseDemandHistory;if(!S?.toRecord||!H?.observationRows)return null;return{toRecord:S.toRecord,cloudRows:S.cloudRows,gaz:S.gazetteer(H.observationRows()),market:window.HomeBaseCopilot?.liveContext?.()?.market||'Baltimore metro'};}
  const planOf=(shots,records)=>planBatch(shots,records,{tz:zone(),surge:surgeTools()});
@@ -417,8 +432,9 @@
   if(plan.ledger.length)await attempt('earnings',()=>b.saveEarnings(plan.ledger,{source:'csv'}));
   if(plan.trips.length)await attempt('trips',()=>b.saveDispatchTrips(plan.trips));
   const fills=[...plan.fills,...plan.fillUpdates];if(fills.length)await attempt('gas fill-ups',()=>b.saveFuelFills(fills));
+  if(plan.odometers.length)await attempt('odometer readings',()=>b.evaluateDispatch({operation:'miles',action:'save',rows:plan.odometers}));
   if(plan.surge.length){await attempt('surge readings',()=>b.saveSurgeObservations(plan.surge.flatMap(s=>s.rows)));}
-  if(!failed.length||failed.length<[plan.ledger,plan.trips,fills,plan.surge].filter(x=>x.length).length){
+  if(!failed.length||failed.length<[plan.ledger,plan.trips,fills,plan.odometers,plan.surge].filter(x=>x.length).length){
    // The phone shows only what the account really holds; the rest is offered again.
    const merge=(key,id,rows)=>{const list=read(key,[]),have=new Set(list.map(r=>String(r?.[id])));write(key,[...list,...rows.filter(r=>!have.has(String(r[id])))]);};
    if(!failed.includes('earnings')&&plan.ledger.length)merge('homeBaseLedger','id',plan.ledger);
@@ -435,7 +451,7 @@
  function mount(rootEl){
   if(!rootEl||rootEl.querySelector('#hbShots'))return;
   const s=document.createElement('section'),st=window.HomeBaseInternalAI?.planStatus?.(),left=st&&Number.isFinite(Number(st.daily_images))?Math.max(0,Number(st.daily_images)-(Number(st.images_today)||0)):null;s.id='hbShots';s.className='workspace-section';
-  s.innerHTML='<h3>ADD DRIVING SCREENSHOTS</h3><p class="earnings-data-note">Choose up to '+MAX_FILES+' at once: Uber, Empower, surge maps, gas receipts and odometer photos. Home Base AI skips what you already saved and shows you the list before filing anything. The pictures are not kept.'+(left!==null?' '+plural(left,'AI reading')+' left today.':'')+'</p>'+
+  s.innerHTML='<h3>ADD DRIVING SCREENSHOTS</h3><p class="earnings-data-note">Choose up to '+MAX_FILES+' at once: Uber, Empower, surge maps, gas receipts and your odometer. Home Base AI skips what you already saved and shows you the list before filing anything. The pictures are not kept.'+(left!==null?' '+plural(left,'AI reading')+' left today.':'')+'</p>'+
    '<label class="csv-upload"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5M4 15v5h16v-5"/></svg><div><b>Add driving screenshots</b><span>Uber · Empower · Lyft · gas · odometer</span></div><em>CHOOSE</em><input id="hbShotsInput" type="file" accept="image/*" multiple></label><p class="earnings-data-note" id="hbShotsStatus" role="status" aria-live="polite"></p>';
   // First thing on Earnings: it is what a driver does after a shift, and the screen below is long.
   const anchor=rootEl.querySelector('#hbWeeklyReport'),hero=rootEl.querySelector('.dashboard-hero');if(anchor)anchor.before(s);else if(hero)hero.after(s);else rootEl.prepend(s);

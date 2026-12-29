@@ -114,7 +114,7 @@ test('a picture that is not about driving is forgotten; saved ones keep only a f
 test('failures: a refused reading is not charged, a broken picture stops after three tries, a removed connection asks to reconnect',async()=>{
  const busy=server({box:cloud({files:[file('a.png')]}),reader:async()=>{throw Object.assign(Error('busy'),{provider_status:529});}});await busy.connect();await busy.settle();assert.equal(live(busy.store),0);assert.equal((await busy.app('status')).paused,'unavailable');await busy.settle();
  const bad=server({box:cloud({files:[file('a.png'),file('b.heic'),file('huge.png',{size:3e7})]}),reader:async()=>{throw Error('no answer');}});await bad.connect();await bad.settle();for(let i=0;i<4;i++){await bad.notice(['dbid:acct1']);await bad.settle();}
- assert.equal(live(bad.store),3,'three tries, then left for the driver');let st=await bad.app('status');assert.deepEqual([st.failed,st.waiting],[3,0]);assert.match(UI.statusLine(st),/3 pictures could not be read\. Add them by hand above\./);
+ assert.equal(live(bad.store),3,'three tries, then left for the driver');let st=await bad.app('status');assert.deepEqual([st.failed,st.waiting],[3,0]);assert.match(UI.statusLine(st),/3 pictures could not be read\. Add them by hand below\./);
  const gone=server({box:cloud({fail:{'/2/files/list_folder':()=>new Response(JSON.stringify({error:{'.tag':'expired_access_token'}}),{status:401})}})});await gone.connect();await gone.settle();st=await gone.app('status');assert.deepEqual([st.connected,st.reconnect],[false,true]);assert.match(UI.card(st),/Connect again/);
  const out=server();await out.connect();await out.settle();assert.equal((await out.app('disconnect')).connected,false);assert.equal(out.store.links.size,0);assert.ok(out.box.calls.some(c=>c.url.endsWith('/auth/token/revoke')));
 });
@@ -152,6 +152,6 @@ test('the card says what Home Base can see, escapes names, and shows the right p
  const on=UI.card({configured:true,connected:true,folder:'<b>x',ready:3,waiting:0,failed:0,synced_at:'t'},{android:true});assert.ok(!on.includes('<b>x'));assert.match(on,/Check 3 pictures/);assert.ok(on.indexOf('my Android phone')<on.indexOf('an iPhone'));
  const page=read('../dist/dropbox.html');assert.ok(!/innerHTML/.test(page));for(const r of ['connected','declined','expired','in-use','failed'])assert.ok(page.includes(r));
  const html=read('../dist/index.html'),sw=read('../dist/sw.js');assert.ok(html.indexOf('homebase-dropbox.js')>html.indexOf('homebase-shots.js'));assert.match(sw,/homebase-dropbox\.js\?v=\d+/);
- assert.match(sw,/never legal\.html or dropbox\.html/,'the return page must not replace the offline app');
+ assert.match(sw,/never legal\.html, dropbox\.html or tracking\.html/,'the return page must not replace the offline app');
  assert.match(read('../dist/legal.html'),/Dropbox \(optional, off unless you connect it\)/);
 });
