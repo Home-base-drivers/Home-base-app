@@ -38,6 +38,14 @@ test('a number that does not fit is asked about, and the driver has the last wor
  const old=plan([odo(50100,'2026-06-10T13:00:00Z')],{odometers:null});assert.equal(old.odometers.length,0);assert.match(old.items[0].lines[0],/no gas fill-up near/);
 });
 
+test('without asking, only pictures the rules are sure about are saved, and the rest is worked out without them',()=>{
+ const day=(amount,more={})=>({id:'d'+(++n),at:Date.parse('2026-06-10T02:00:00Z'),sure:true,reading:{app:'uber',screen:'day_total',date:'6/9',total:{amount,trips:9,minutes:260},...more}});
+ const blurry=day(999,{unclear:true}),good=day(132.4),noTime=odo(50000,'2026-06-09T13:00:00Z',{sure:false}),start=odo(50000,'2026-06-09T13:00:00Z'),wrong=odo(41000,'2026-06-09T23:00:00Z');
+ const r=S.sureOnly([blurry,good,noTime,start,wrong],list=>plan(list));
+ assert.deepEqual(r.shots.map(s=>s.id),[good.id,start.id]);assert.equal(r.plan.counts.added,132.4);assert.equal(r.plan.odometers.length,1);assert.ok(r.plan.items.every(i=>i.status==='new'));
+ const app=read('../dist/homebase-dropbox.js');assert.match(app,/Show me every picture before saving/);assert.match(UI.card({configured:true,connected:true,folder:'F',ask:true}),/data-dropbox-ask checked/);
+});
+
 test('the log measures only days with two readings and never counts a ride twice',()=>{
  const now=Date.parse('2026-06-11T16:00:00Z'),r=(id,readAt,odometer)=>({readingId:id,readAt,odometer});
  const v=M.milesView({readings:[r('a','2026-06-09T13:00:00Z',50000),r('b','2026-06-10T05:00:00Z',50150),r('c','2026-06-10T14:00:00Z',50160),r('d','2026-05-20T14:00:00Z',10),r('e','2026-05-20T15:00:00Z',9000)],

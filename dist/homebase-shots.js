@@ -338,13 +338,28 @@
  // Pictures Home Base AI already read on the server (the driver's Dropbox folder). Same check list,
  // same rules, same Save. rows: [{id,name,modified_at,taken_local,reading}]. previews(show) may call
  // show(id,dataUrl) later. Returns null when the driver cancels, else {text, filed:[ids]}.
+ async function openRead(rows){
+  const b=backend(),me=await b.getUser();if(!me?.id||me.is_anonymous)throw Error('Sign in to check your screenshots.');
+  let records;try{records=await savedRecords(b);}catch{throw Error('Your saved records could not be loaded, so nothing was added. Check your connection and try again.');}
+  const shots=rows.filter(r=>r?.reading).slice(0,MAX_FILES).map(r=>({id:String(r.id).replace(/[^a-zA-Z0-9-]/g,''),name:r.name,reading:r.reading,via:'ai',...captureTime({taken:r.taken_local,name:r.name,lastModified:Date.parse(r.modified_at),tz:zone()})}));
+  shots.forEach(settleTime);return{me,records,shots};
+ }
+ // Everything the rules are sure about; a picture with anything to check is left out whole, and the
+ // rest is worked out again without it.
+ function sureOnly(shots,plan){let list=shots.slice();for(;;){const p=plan(list),clear=list.filter((s,i)=>p.items[i].status!=='check'&&p.items[i].status!=='failed');if(clear.length===list.length)return{shots:list,plan:p};list=clear;}}
+ // Saves the clear pictures without asking and leaves the others for the driver to check.
+ async function fileSure(rows){
+  if(busy)return null;busy=true;
+  try{
+   const {me,records,shots}=await openRead(rows),sure=sureOnly(shots,list=>planOf(list,records));if(!sure.shots.length)return{text:'',filed:[],added:false};
+   const text=await save(sure.shots,me);return{text,filed:sure.shots.filter(s=>s.filed).map(s=>s.id),added:text.startsWith('Saved:')};
+  }finally{busy=false;}
+ }
  async function reviewRead(rows,{head='',previews=null}={}){
   if(busy)throw Error('Still working on the last batch.');busy=true;
   try{
-   const b=backend(),me=await b.getUser();if(!me?.id||me.is_anonymous)throw Error('Sign in to check your screenshots.');
-   let records;try{records=await savedRecords(b);}catch{throw Error('Your saved records could not be loaded, so nothing was added. Check your connection and try again.');}
-   const shots=rows.filter(r=>r?.reading).slice(0,MAX_FILES).map(r=>({id:String(r.id).replace(/[^a-zA-Z0-9-]/g,''),name:r.name,reading:r.reading,via:'ai',...captureTime({taken:r.taken_local,name:r.name,lastModified:Date.parse(r.modified_at),tz:zone()})}));
-   if(!shots.length)return null;shots.forEach(settleTime);
+   const {me,records,shots}=await openRead(rows);
+   if(!shots.length)return null;
    const text=await review(shots,records,head,me,previews);
    return text===null?null:{text,filed:shots.filter(s=>s.filed||s.skip).map(s=>s.id)};
   }finally{busy=false;}
@@ -463,5 +478,5 @@
   const hook=()=>{if(typeof window.renderEarningsPanel!=='function')return false;const base=window.renderEarningsPanel;window.renderEarningsPanel=function(...args){const out=base.apply(this,args);try{const el=document.getElementById('workspaceContent');if(el?.querySelector('#earningsCsv'))mount(el);}catch{}return out;};return true;};
   if(!hook())window.addEventListener('load',hook,{once:true});
  }
- return{MAX_FILES,reviewRead,planBatch,summary,captureTime,clockAgrees,pictureTime,nameTime,printedDay,dayInWeek,appDay,phoneReading,add,mount};
+ return{MAX_FILES,reviewRead,fileSure,sureOnly,planBatch,summary,captureTime,clockAgrees,pictureTime,nameTime,printedDay,dayInWeek,appDay,phoneReading,add,mount};
 });

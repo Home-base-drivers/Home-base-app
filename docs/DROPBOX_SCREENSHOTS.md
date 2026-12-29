@@ -5,11 +5,13 @@ linked from the card on Earnings; the card and the lesson show the same steps fr
 
 An option each driver turns on. The phone copies its screenshots into one folder in the driver's own
 Dropbox, Dropbox tells Home Base something changed, Claude reads the new pictures on the server, and
-the app shows a list to check. **Nothing is filed until the driver taps Save**, on the same list and
-with the same rules as pictures added by hand (`docs/DRIVING_SCREENSHOTS.md`).
+the app adds them to the driver's records when it opens. The rules are the ones for pictures added by
+hand (`docs/DRIVING_SCREENSHOTS.md`). **Only pictures the rules are sure about are saved by themselves.**
+A hard-to-read number, a missing time or a total that does not fit waits for the driver to check and
+Save. A driver can switch on "Show me every picture before saving".
 
     phone -> Dropbox: Apps/<app name>/ -> signed notice -> dropbox function -> Claude -> dropbox_shots
-          -> Earnings: "12 pictures read and ready to check" -> Save
+          -> Earnings: "Saved: $186.42 in earnings, 1 gas fill-up. 1 picture to check."
 
 ## Privacy
 - The Dropbox app is an **App folder** app with only `files.metadata.read` and `files.content.read`.
@@ -34,7 +36,7 @@ Dropbox costs nothing on either side; a free account holds 2 GB.
 | Driver needs | Home Base account, free Dropbox, one phone setup | Their own Claude plan, its Dropbox connection, Full Dropbox read access for it |
 | Driver pays | $0 on Free (2 pictures a day), Plus and Pro for more | Their own Claude plan |
 | Pictures it can see | One folder, screenshots only | Whatever they let it see, Camera Uploads (all photos) included |
-| Files into Home Base | Yes, after the driver taps Save | No way in yet: Home Base has no connection for a driver's own AI |
+| Files into Home Base | Yes, clear ones by themselves, unclear ones after the driver taps Save | No way in yet: Home Base has no connection for a driver's own AI |
 
 ArcHive is where people connect their own AI, so it could be the way in for those drivers later. It and
 Home Base keep separate databases and sign-ins, so that is its own project and nothing here depends on it.
@@ -48,7 +50,7 @@ files (Dropbox makes no picture the reader can use from those), and the screensh
 | Part | File |
 |---|---|
 | Card on Earnings and phone setup steps | `dist/homebase-dropbox.js` |
-| Check list and Save (shared) | `reviewRead` in `dist/homebase-shots.js` |
+| Save what is clear; check list for the rest | `fileSure` and `reviewRead` in `dist/homebase-shots.js` |
 | Page Dropbox returns the driver to | `dist/dropbox.html` |
 | Sign-in return, notices, app requests | `supabase/functions/dropbox/handler.mjs` |
 | Reading a folder | `supabase/functions/dropbox/sync.mjs` |
