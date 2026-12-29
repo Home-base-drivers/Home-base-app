@@ -20,11 +20,11 @@ test('neighborhood interpolation is broader but verified signals and school limi
  const school={cat:'k12',tags:{publicVenue:true}};
  assert.equal(heat.displayFootprintKm(school,'modeled'),.25);assert.equal(heat.sourceInfluenceLimitKm(school),.4);
 });
-test('new default migrates classic once, preserving custom palettes and later selections',()=>{
+test('the full green-to-red scale is the default once, preserving custom palettes and later selections',()=>{
  const html=fs.readFileSync(new URL('../dist/index.html',import.meta.url),'utf8');
  const line=html.split('\n').find(x=>x.startsWith('let heatPaletteIndex='));
- function choose(saved,done){const values=new Map(Object.entries({...saved&&{homeBaseHeatPalette:saved},...done&&{homeBaseCityHeatDefault:'1'}}));const context={heatPaletteNames:heat.paletteNames,localStorage:{getItem:k=>values.get(k)||null,setItem:(k,v)=>values.set(k,v)}};return heat.paletteNames[vm.runInNewContext(line+';heatPaletteIndex',context)]}
- assert.equal(choose(null,false),'city_heat');assert.equal(choose('classic',false),'city_heat');
+ function choose(saved,done){const values=new Map(Object.entries({...saved&&{homeBaseHeatPalette:saved},...done&&{homeBaseFullHeatDefault:'1'}}));const context={heatPaletteNames:heat.paletteNames,localStorage:{getItem:k=>values.get(k)||null,setItem:(k,v)=>values.set(k,v)}};return heat.paletteNames[vm.runInNewContext(line+';heatPaletteIndex',context)]}
+ assert.equal(choose(null,false),'classic');assert.equal(choose('city_heat',false),'classic');assert.equal(choose('classic',false),'classic');
  assert.equal(choose('custom',false),'custom');assert.equal(choose('purple_blue_white',false),'purple_blue_white');
- assert.equal(choose('classic',true),'classic');
+ assert.equal(choose('city_heat',true),'city_heat','a driver who picks City Heat after the update keeps it');
 });
