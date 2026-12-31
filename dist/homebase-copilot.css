@@ -1199,3 +1199,4 @@
 .hb-platform-values.many::-webkit-scrollbar{display:none}
 .hb-platform-mini.hb-platform-own:before{background:var(--own);box-shadow:0 0 7px var(--own)}
 .hb-platform-mini.hb-platform-own .hb-platform-open{border-color:var(--own);color:var(--own)}
+.hb-platform-price small{font-size:.62em;font-weight:700;opacity:.85;letter-spacing:0}

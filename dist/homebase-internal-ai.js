@@ -508,7 +508,7 @@
   const trips=read('homeBaseTripRows',[]).filter(r=>r?.record_id);
   const s=document.createElement('section');s.id='hbScreenshotTrips';s.className='workspace-section';
   s.innerHTML='<h3>TRIPS FROM SCREENSHOTS</h3><p class="earnings-data-note">Most driver apps have no CSV export, so Home Base builds one. Choose screenshots of a trip list that shows each time and pay; you check every row before it is saved. Free, and the reading happens on this phone.</p>'+
-   '<label class="csv-upload"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5M4 15v5h16v-5"/></svg><div><b>Read trip screenshots</b><span>'+esc(shotApps())+'</span></div><em>CHOOSE</em><input id="hbShotInput" type="file" accept="image/*" multiple></label>'+
+   '<label class="csv-upload"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5M4 15v5h16v-5"/></svg><div><b>Read trip screenshots</b><span><bdi data-hb-apps=" · ">'+esc(shotApps())+'</bdi></span></div><em>CHOOSE</em><input id="hbShotInput" type="file" accept="image/*" multiple></label>'+
    '<button type="button" class="secondary-action" id="hbTripsCsv"'+(trips.length?'':' disabled')+'>Export trips CSV ('+trips.length+')</button><p class="earnings-data-note" id="hbShotStatus" role="status"></p>';
   rootEl.append(s);
   const status=s.querySelector('#hbShotStatus');

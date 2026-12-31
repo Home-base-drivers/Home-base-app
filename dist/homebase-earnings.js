@@ -239,6 +239,9 @@
       history.querySelector('#earningsPlatformFilter').onchange=event=>{selection.platform=event.target.value;onViewChange(selection);render();};
     }
     render();
+    // Pay saved from another card on this screen shows here right away.
+    const refresh=()=>{if(!history.isConnected){document.removeEventListener('homebase:device-data-changed',refresh);return;}const next=window.HomeBaseDriverRecords?.();if(next){records=next;render();}};
+    if(typeof document!=='undefined')document.addEventListener?.('homebase:device-data-changed',refresh);
     if(!Apps?.hidden('Empower',records))renderEmpowerCompare();
     renderGoalPace();
     renderCarCosts();
