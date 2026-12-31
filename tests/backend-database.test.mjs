@@ -137,6 +137,20 @@ test('repeat CSV imports are idempotent and a stable-ID correction updates one r
   });
 });
 
+test('typed delivery work, its late tip and its removal are all accepted beside older rows', async () => {
+  const { entryRow, tipRow, voidRow, DELIVERY } = (await import('../dist/homebase-platforms.js')).default;
+  const { toEarningsRecord } = await import('../src/backend-client.mjs');
+  const now = Date.parse('2026-06-20T16:00:00Z');
+  await as('authenticated', alice, async () => {
+    await save([row('older-ride')]);
+    const rows = DELIVERY.flatMap(app => { const e = entryRow({ platform: app.name, date: '2026-06-10', pay: 40, hours: 2, jobs: 3, miles: 12 }, { now }); return [e, tipRow(e, 5, now), voidRow(e, now)]; });
+    const records = rows.map(r => toEarningsRecord(r, { source: 'manual' }));
+    assert.equal((await save(records)).rows[0].result.saved, 15);
+    assert.equal((await save(records)).rows[0].result.unchanged, 15);
+    assert.equal((await db.query("select count(*)::int as n from public.earnings_records where record_id='older-ride'")).rows[0].n, 1);
+  });
+});
+
 test('invalid import rows roll back the complete batch', async () => {
   await as('authenticated', alice, async () => {
     await assert.rejects(save([row('rollback-ok'), row('rollback-bad', { hours: -1 })]), { code: '23514' });

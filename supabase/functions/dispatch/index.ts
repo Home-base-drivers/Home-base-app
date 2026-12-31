@@ -9,6 +9,7 @@ import {withAllowedOrigin} from './cors.mjs';
 import {makeSurgeReader} from './surge.mjs';
 import {makeScreenshotReader} from './screenshots.mjs';
 import {makeMilesLog} from './miles.mjs';
+import {appFilter} from './records.mjs';
 const engine=(globalThis as any).HomeBaseDispatch;
 // Text intelligence runs on Claude when ANTHROPIC_API_KEY is set (AI_PROVIDER=openai forces OpenAI).
 // GPT voice and GPT Live stay OpenAI-only and switch on only when OPENAI_API_KEY is set; without it
@@ -54,11 +55,11 @@ Deno.serve(withAllowedOrigin(async(request:Request)=>{
     const [own,gas]=await Promise.all([client.from('odometer_readings').select('read_at,odometer').eq('user_id',userId).gte('read_at',from+'T00:00:00Z').lte('read_at',to+'T23:59:59Z').order('read_at').limit(1000),client.from('fuel_fills').select('filled_at,odometer').eq('user_id',userId).not('filled_at','is',null).not('odometer','is',null).gte('filled_at',from+'T00:00:00Z').lte('filled_at',to+'T23:59:59Z').order('filled_at').limit(1000)]);
     if(own.error)throw own.error;if(gas.error)throw gas.error;return[...(own.data||[]),...(gas.data||[]).map((f:any)=>({read_at:f.filled_at,odometer:f.odometer}))];
    }
-   const T:any={earnings:['earnings_records','local_date,started_at,time_precision,platform,amount,pay_type,hours,hours_type,miles,trip_count','local_date','record_id'],trips:['trip_rows','platform,started_at,gross_earnings,normalized','started_at','id'],fuel:['fuel_fills','local_date,filled_at,gallons,total_cost,odometer,full_tank,personal','local_date','fill_id'],surge:['surge_observations','platform,captured_at,area,shown_usd,kind','captured_at','area']};
+   const T:any={earnings:['earnings_records','record_id,local_date,started_at,time_precision,platform,amount,pay_type,hours,hours_type,miles,trip_count','local_date','record_id'],trips:['trip_rows','platform,started_at,gross_earnings,normalized','started_at','id'],fuel:['fuel_fills','local_date,filled_at,gallons,total_cost,odometer,full_tank,personal','local_date','fill_id'],surge:['surge_observations','platform,captured_at,area,shown_usd,kind','captured_at','area']};
    const [table,columns,when,tie]=T[what],stamp=what==='trips'||what==='surge',rows:any[]=[];
    for(let offset=0;offset<limit;offset+=1000){
     let q=client.from(table).select(columns).eq('user_id',userId).gte(when,stamp?from+'T00:00:00Z':from).lte(when,stamp?to+'T23:59:59Z':to);
-    if(platform&&what!=='fuel')q=q.ilike('platform',platform);
+    if(platform&&what!=='fuel')q=q.ilike('platform',appFilter(platform));
     const {data,error}=await q.order(when).order(tie).range(offset,offset+999);if(error)throw error;rows.push(...(data||[]));if((data||[]).length<1000)break;
    }return rows;},
   loadForecast:(location:unknown)=>loadOpenMeteoForecast(location),

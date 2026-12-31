@@ -94,7 +94,10 @@
   const plain=TIME.strip(line);m=plain.match(/\b(\d{1,2}):([0-5]\d)\b/);if(m&&!/\$/.test(plain.slice(Math.max(0,m.index-1),m.index+1)))return +m[1]+ +m[2]/60;
   return null;
  }
- function detectPlatform(text,fallback='Uber'){if(/empower/i.test(text))return'Empower';if(/\blyft\b/i.test(text))return'Lyft';if(/\buber|uberx|comfort|uber\s?black|uber\s?xl/i.test(text))return'Uber';return fallback;}
+ const Apps=()=>(typeof globalThis!=='undefined'&&globalThis.HomeBasePlatforms)||null;
+ // Ride words come first, so a street called Spark can't rename an UberX list. Uber Eats screens are the
+ // Uber Driver app's, where rides and deliveries share the same totals.
+ function detectPlatform(text,fallback=Apps()?.uberScreenApp()||'Uber'){if(/empower/i.test(text))return'Empower';if(/\blyft\b/i.test(text))return'Lyft';if(/\buber|uberx|comfort|uber\s?black|uber\s?xl/i.test(text))return Apps()?.uberScreenApp()||'Uber';const own=Apps()?.canonical(text)??text;if(own!==text&&own!=='Uber Eats')return own;return fallback;}
  function detectDate(text,now=new Date(),tz=TZ){
   const m=text.match(/\b(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})\b/i)||text.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2}),?\s+20\d\d\b/i);
   if(!m){
@@ -217,7 +220,7 @@
   ['weather',/\b(weather|forecast|rain(?:ing|y)?|snow(?:ing)?|storms?|thunder\w*|temperature|temp|degrees|cold|hot(?!\s?spots?)|umbrella|icy|fog(?:gy)?|windy|clima|lluvia|llover)\b/i],
   ['csv',/\b(export|download|csv|spreadsheet)\b/i],
   ['screenshot',/\b(screenshot|screen shot|photo|picture|captura)\b/i],
-  ['compare',/\b(empower|lyft)\b.*\b(vs|versus|or|compare|better)\b|\b(uber|lyft)\b.*\b(vs|versus)\b|\bwhich app\b/i],
+  ['compare',/\b(compare|versus|vs)\b.*\b(apps?|spark|door ?dash|uber ?eats|grub ?hub|amazon flex)\b|\b(spark|door ?dash|uber ?eats|grub ?hub|amazon flex)\b.*\b(vs|versus|or|compare|better)\b|\b(best|better) (delivery )?app\b|\b(empower|lyft)\b.*\b(vs|versus|or|compare|better)\b|\b(uber|lyft)\b.*\b(vs|versus)\b|\bwhich app\b/i],
   ['goal',/\b(goal|on pace|pace|on track|meta|how am i doing|how'?s my day)\b/i],
   ['costs',/\b(gas|fuel|cost|costs|expense|expenses|keep|net|profit|gasolina)\b/i],
   ['best',/\b(best|worst|most profitable)\b.*\b(hour|hours|time|times|day|days|trip|trips)\b/i],
@@ -231,7 +234,7 @@
   const parts=[money(sum.gross)+' gross '+(label==='today'?'today':'for '+label)];
   if(sum.trips>0)parts.push(plural(sum.trips,'trip')+(sum.tripsKnown?'':' or more'));
   if(sum.onlineHours>0)parts.push(r2(sum.onlineHours)+' online hours, '+money(sum.onlineGross/sum.onlineHours)+' per online hour');
-  if(sum.miles>0)parts.push(r2(sum.miles)+' miles with riders');
+  if(sum.miles>0)parts.push(r2(sum.miles)+' miles '+(Object.keys(sum.platforms).some(n=>Apps()?.isDelivery(n))?'on trips and deliveries':'with riders'));
   let s=parts.join(' · ')+'.';
   const plats=Object.entries(sum.platforms).filter(([,p])=>p.gross>0);
   if(plats.length>1)s+=' '+plats.sort((a,b)=>b[1].gross-a[1].gross).map(([n,p])=>n+' '+money(p.gross)+(p.trips?' ('+plural(p.trips,'trip')+')':'')).join(', ')+'.';
@@ -305,7 +308,7 @@
    return result(lines.join('\n'));
   }
   if(intent==='weather')return result(weatherLines(ctx.weather,now,tz,true).join('\n'));
-  if(intent==='help')return result('Built-in Home Base AI (free) can:\n- **"Brief me"**: today\'s plan, best hours ahead, busy areas, events\n- **"How was my week?"**: totals, best day, pace, gas share\n- **"Should I keep driving?"**: your next hours vs your usual\n- **"What\'s the weather?"**: now, rain in the next 12 hours, NWS alerts\n- Total your earnings for today, a day, this week or this month\n- Check your pace against your goal\n- Judge a trip offer: say the pay and miles, like "$14 for 9 miles, 20 minutes"\n- Compare Uber and Empower from your own records\n- Show your best hours and days\n- Read Uber, Empower or Lyft screenshots into trips (attach a photo)\n- Export your trips as a CSV\n- Point to the busiest areas and upcoming events on the map\n\nOpen-ended planning and conversation use Home Base AI Plus.');
+  if(intent==='help')return result('Built-in Home Base AI (free) can:\n- **"Brief me"**: today\'s plan, best hours ahead, busy areas, events\n- **"How was my week?"**: totals, best day, pace, gas share\n- **"Should I keep driving?"**: your next hours vs your usual\n- **"What\'s the weather?"**: now, rain in the next 12 hours, NWS alerts\n- Total your earnings for today, a day, this week or this month\n- Check your pace against your goal\n- Judge a trip offer: say the pay and miles, like "$14 for 9 miles, 20 minutes"\n- Compare your ride and delivery apps from your own records\n- Show your best hours and days\n- Read trip-list screenshots into trips (attach a photo)\n- Export your trips as a CSV\n- Point to the busiest areas and upcoming events on the map\n\nOpen-ended planning and conversation use Home Base AI Plus.');
   if(intent==='offer'){
    const pay=num(raw.match(/\$\s?(\d+(?:\.\d+)?)/)?.[1]),mi=num(raw.match(/(\d+(?:\.\d+)?)\s*(?:mi|mile|miles|millas)\b/i)?.[1]),mins=num(raw.match(/(\d+(?:\.\d+)?)\s*(?:min|mins|minutes|minutos)\b/i)?.[1]);
    if(!(pay>0)||!(mi>0))return result('Tell me the pay and the miles, for example "$14 for 9 miles, 20 minutes".');
@@ -324,9 +327,11 @@
    const from=shiftDay(dayKey(now,tz),-59),s=summarize(records,{from,to:dayKey(now,tz)},tz),u=s.platforms.Uber,e=s.platforms.Empower,l=s.platforms.Lyft;
    const rate=p=>p&&p.onlineHours>=1?money(p.onlineGross/p.onlineHours)+' per online hour':p&&p.activeHours>0?money(p.activeGross/p.activeHours)+' per hour with a rider':'not enough hours recorded';
    const lines=[];if(u)lines.push('Uber: '+money(u.gross)+' over 60 days, '+rate(u)+'.');if(e)lines.push('Empower: '+money(e.gross)+', '+rate(e)+'.');if(l)lines.push('Lyft: '+money(l.gross)+', '+rate(l)+'.');
+   const jobRate=p=>p.onlineHours>=1?money(p.onlineGross/p.onlineHours)+' per hour, waiting included':p.activeHours>0?money(p.activeGross/p.activeHours)+' per hour on jobs':p.trips>0?money(p.gross/p.trips)+' per job, no hours logged':'no hours logged';
+   for(const d of Apps()?.DELIVERY||[]){const p=s.platforms[d.name];if(p?.gross>0)lines.push(d.name+': '+money(p.gross)+', '+jobRate(p)+'.');}
    if(!lines.length)return result('I need earnings from at least two apps to compare. Add trips in Earnings.');
    if(e){const month=summarize(records,{from:dayKey(now,tz).slice(0,7)+'-01',to:dayKey(now,tz)},tz).platforms.Empower;const tiers=[[250,49.99],[500,99.99],[900,149.99],[1400,199.99],[2000,249.99]];const g=month?.gross||0,fee=g?tiers.find(([c])=>g<=c)?.[1]??249.99:0;if(g)lines.push('Empower this month: '+money(g)+' gross; the Flex fee of about '+money(fee)+' comes out of it first, leaving '+money(Math.max(0,g-fee))+'.');}
-   lines.push('Per online hour is the fair comparison. Per rider hour leaves out driving to pickups.');
+   lines.push('Per online hour is the fair comparison. Per rider hour leaves out driving to pickups'+(lines.some(t=>/on jobs|per job/.test(t))?', and per hour on jobs leaves out waiting for offers':'')+'.');
    return result(lines.join('\n'));
   }
   if(intent==='goal'){
@@ -399,6 +404,7 @@
    period:'last 8 weeks',daysDriven:Object.values(days).reduce((a,b)=>a+b,0)||0,usualDays:top(days,3),usualStartHours:top(starts,3).map(Number),
    grossLast8Weeks:Math.round(s.gross||0),grossPerOnlineHour:s.onlineHours>0?Math.round(s.onlineGross/s.onlineHours*100)/100:null,
    platforms:Object.entries(s.platforms||{}).filter(([,p])=>p.gross>0).sort((a,b)=>b[1].gross-a[1].gross).map(([n,p])=>({name:n,gross:Math.round(p.gross)})),
+   appsTracked:(()=>{try{return currentApps.map(a=>a.name);}catch{return null;}})(),
    goal:g?{amount:g.goal,hours:g.hours,perHour:Math.round(g.rate*100)/100}:null,vehicleMpg:num(car.mpg)||null,costLimitPercent:num(car.target)||null,
    asksMostAbout:top(usage.topics||{},4),usuallyAsksAtHours:top(usage.hours||{},3).map(Number),messagesSent:usage.count||0
   };
@@ -464,7 +470,7 @@
    const today=dayKey(new Date());
    const row=(t,i)=>'<tr class="'+(t.flags.length?'flag':'')+'"><td><input type="checkbox" data-i="'+i+'" data-f="include"'+(t.include?' checked':'')+'></td><td>'+esc(t.time)+(t.canceled?'<small>canceled</small>':'')+'</td><td><input inputmode="decimal" data-i="'+i+'" data-f="fare" value="'+(t.fare??'')+'"></td><td><input inputmode="decimal" data-i="'+i+'" data-f="minutes" value="'+(t.minutes??'')+'"></td><td><input inputmode="decimal" data-i="'+i+'" data-f="miles" value="'+(t.miles??'')+'"></td></tr>';
    box.innerHTML='<div class="hb-read-card"><h3>Check the trips I read</h3><p class="hb-read-note">Empty boxes were not visible in the screenshot. Fill them in or leave them empty. Nothing is saved until you tap Save.</p>'+
-    '<div class="hb-read-meta"><label>App<select id="hbReadPlatform">'+['Uber','Empower','Lyft'].map(p=>'<option'+(p===parsed.platform?' selected':'')+'>'+p+'</option>').join('')+'</select></label><label>Date<input type="date" id="hbReadDate" max="'+today+'" value="'+esc(parsed.date||'')+'"></label></div>'+
+    '<div class="hb-read-meta"><label>App<select id="hbReadPlatform">'+[...new Set(['Uber','Empower','Lyft',...(Apps()?.DELIVERY.map(d=>d.name).filter(n=>Apps().choice(n)===true)||[]),parsed.platform])].map(p=>'<option'+(p===parsed.platform?' selected':'')+'>'+p+'</option>').join('')+'</select></label><label>Date<input type="date" id="hbReadDate" max="'+today+'" value="'+esc(parsed.date||'')+'"></label></div>'+
     (parsed.trips.length?'<div class="hb-read-table"><table><thead><tr><th></th><th>Time</th><th>Pay $</th><th>Min</th><th>Miles</th></tr></thead><tbody>'+parsed.trips.map(row).join('')+'</tbody></table></div>':'<p class="hb-read-note"><b>No trips found.</b> Use the app\'s earnings activity list (each trip shows a time and pay) and try again.</p>')+
     '<p class="hb-read-total" id="hbReadTotal"></p><div class="hb-read-actions"><button type="button" id="hbReadCancel">Cancel</button><button type="button" id="hbReadSave" class="primary-action"'+(parsed.trips.length?'':' disabled')+'>Save trips</button></div></div>';
    document.body.append(box);
@@ -494,13 +500,15 @@
   const trips=results.reduce((s,r)=>s+r.tripRows.length,0),pay=results.reduce((s,r)=>s+r.tripRows.reduce((a,t)=>a+(t.fare||0),0),0),miles=results.reduce((s,r)=>s+r.tripRows.reduce((a,t)=>a+(t.trip_distance||0),0),0);
   return'Saved '+plural(trips,'trip')+' · '+money(pay)+(miles?' · '+r2(miles)+' miles':'')+'.'+(results.some(r=>r.daySummary)?' A day total was already in Earnings, so these trips were added as detail and the day was not counted twice.':' Added to Earnings.');
  }
+ // The driver's own apps, for the upload cards.
+ function shotApps(){try{return currentApps.map(a=>a.name).join(' · ')||'Uber · Empower · Lyft';}catch{return'Uber · Empower · Lyft';}}
  // Earnings screen card: read screenshots and export the trip CSV.
  function mountEarnings(rootEl){
   if(!rootEl||rootEl.querySelector('#hbScreenshotTrips'))return;
   const trips=read('homeBaseTripRows',[]).filter(r=>r?.record_id);
   const s=document.createElement('section');s.id='hbScreenshotTrips';s.className='workspace-section';
-  s.innerHTML='<h3>TRIPS FROM SCREENSHOTS</h3><p class="earnings-data-note">Uber has no CSV export, so Home Base builds one. Choose screenshots of your earnings activity; you check every row before it is saved. Free, and the reading happens on this phone.</p>'+
-   '<label class="csv-upload"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5M4 15v5h16v-5"/></svg><div><b>Read trip screenshots</b><span>Uber · Empower · Lyft</span></div><em>CHOOSE</em><input id="hbShotInput" type="file" accept="image/*" multiple></label>'+
+  s.innerHTML='<h3>TRIPS FROM SCREENSHOTS</h3><p class="earnings-data-note">Most driver apps have no CSV export, so Home Base builds one. Choose screenshots of a trip list that shows each time and pay; you check every row before it is saved. Free, and the reading happens on this phone.</p>'+
+   '<label class="csv-upload"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5M4 15v5h16v-5"/></svg><div><b>Read trip screenshots</b><span><bdi data-hb-apps=" · ">'+esc(shotApps())+'</bdi></span></div><em>CHOOSE</em><input id="hbShotInput" type="file" accept="image/*" multiple></label>'+
    '<button type="button" class="secondary-action" id="hbTripsCsv"'+(trips.length?'':' disabled')+'>Export trips CSV ('+trips.length+')</button><p class="earnings-data-note" id="hbShotStatus" role="status"></p>';
   rootEl.append(s);
   const status=s.querySelector('#hbShotStatus');

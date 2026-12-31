@@ -194,9 +194,11 @@
     const connections=document.createElement('div');connections.className='earnings-connections';
     connections.setAttribute('aria-label','Earnings account connections');
     const styleByProvider={Uber:'uber',Lyft:'lyft',Empower:'empower'};
-    connections.innerHTML=providers.map(name=>{
+    // Only the apps this driver tracks, plus any app that already has saved pay.
+    const Apps=globalThis.HomeBasePlatforms,shown=Apps?[...providers.filter(name=>!Apps.hidden(name,records)),...Apps.DELIVERY.map(d=>d.name).filter(name=>Apps.choice(name)===true||records.some(r=>r.platform===name))]:providers;
+    connections.innerHTML=shown.map(name=>{
       const count=records.filter(r=>r.platform===name&&!String(r.id).startsWith('shift:')).length;
-      return '<button type="button" class="earnings-connection '+styleByProvider[name]+'" data-account="'+name+'" aria-label="'+name+' connection options"><span class="earnings-provider-mark" aria-hidden="true">'+(name==='Empower'?'E':name[0])+'</span><span><b>'+name+'</b><small>Automatic sync unavailable</small>'+(count?'<small>'+count+' imported records</small>':'')+'</span><span class="connection-chevron" aria-hidden="true">›</span></button>';
+      return '<button type="button" class="earnings-connection '+(styleByProvider[name]||'delivery')+'" data-account="'+name+'" aria-label="'+name+' connection options"><span class="earnings-provider-mark" aria-hidden="true">'+(Apps?.info(name)?.badge||name[0])+'</span><span><b>'+name+'</b><small>Automatic sync unavailable</small>'+(count?'<small>'+count+' imported records</small>':'')+'</span><span class="connection-chevron" aria-hidden="true">›</span></button>';
     }).join('');
     section.querySelector('.earnings-intro').after(connections);
     connections.querySelectorAll('[data-account]').forEach(button=>button.onclick=()=>onOptions(button.dataset.account));
@@ -237,7 +239,10 @@
       history.querySelector('#earningsPlatformFilter').onchange=event=>{selection.platform=event.target.value;onViewChange(selection);render();};
     }
     render();
-    renderEmpowerCompare();
+    // Pay saved from another card on this screen shows here right away.
+    const refresh=()=>{if(!history.isConnected){document.removeEventListener('homebase:device-data-changed',refresh);return;}const next=window.HomeBaseDriverRecords?.();if(next){records=next;render();}};
+    if(typeof document!=='undefined')document.addEventListener?.('homebase:device-data-changed',refresh);
+    if(!Apps?.hidden('Empower',records))renderEmpowerCompare();
     renderGoalPace();
     renderCarCosts();
     renderFuelLog();

@@ -5,7 +5,21 @@ export const RECORDS_TOOL={name:'my_records',description:'Look up this driver\'s
  what:{type:'string',enum:['earnings','trips','fuel','miles','surge'],description:'earnings = day, week and trip money (use this for totals); trips = single rides with time, pay, minutes and miles with a rider; fuel = gas fill-ups; miles = all miles driven on a working day, from the first to the last odometer reading of that day (take trips rider_miles away from it for miles without a rider); surge = surge amounts the driver saw.'},
  from:{type:'string',description:'First day, YYYY-MM-DD.'},to:{type:'string',description:'Last day, YYYY-MM-DD.'},
  group:{type:'string',enum:['none','day','week','month','weekday','hour','platform','place'],description:'How to split the totals. hour works for trips and surge, place for surge. Weeks start on Monday.'},
- platform:{type:'string',enum:['Uber','Empower','Lyft'],description:'Only this app. Leave out for all apps.'}}}};
+ platform:{type:'string',enum:['Uber','Empower','Lyft','Uber Eats','DoorDash','Grubhub','Amazon Flex','Spark'],description:'Only this app. Leave out for all apps.'}}}};
+// The delivery apps, however a file spelled them. Same names as dist/homebase-platforms.js; a test keeps them equal.
+const DELIVERY=[['Uber Eats',/uber.?eats/i,'%uber%eats%'],['DoorDash',/door.?dash|\bdasher\b/i,'%door%dash%'],['Grubhub',/grub.?hub/i,'%grub%hub%'],['Amazon Flex',/amazon.?flex/i,'%amazon%flex%'],['Spark',/\bspark\b/i,'%spark%']];
+export const appName=name=>DELIVERY.find(([,match])=>match.test(String(name??'')))?.[0]||name;
+// The database filter for one app.
+export const appFilter=name=>DELIVERY.find(([app])=>app===name)?.[2]||name;
+// Delivery work typed in the app is only added to: a late tip (-tip-) joins its entry, and a removed
+// entry (-void) drops out with everything that belongs to it, its hours and miles too.
+export function foldEntries(rows){
+ const re=/^(delivery-[a-z]+-\d{8}-[a-z0-9]+)(?:-(tip|void)(?:-[a-z0-9]+)?)?$/,gone=new Set(),bases=new Map(),out=[];
+ for(const r of rows||[]){const m=re.exec(String(r?.record_id||''));if(m?.[2]==='void')gone.add(m[1]);}
+ for(const r of rows||[]){const m=re.exec(String(r?.record_id||''));if(m&&!m[2]&&!gone.has(m[1])){const base={...r};bases.set(m[1],base);}}
+ for(const r of rows||[]){const m=re.exec(String(r?.record_id||''));if(!m){out.push(r);continue;}if(gone.has(m[1]))continue;const base=bases.get(m[1]);if(!base){out.push(r);continue;}if(m[2])base.amount=r2((num(base.amount)||0)+(num(r.amount)||0));else out.push(base);}
+ return out;
+}
 export const RECORD_ROUNDS=3;
 // More than this in one day is a misread number or a different car.
 const MAX_DAY_MILES=1200;
@@ -24,12 +38,12 @@ const hourName=h=>(h%12||12)+(h<12?' AM':' PM');
 
 // One shape for every kind of row: the day, hour, app and place it belongs to.
 function normalize(what,row,tz){
- if(what==='earnings'){const at=row.started_at&&row.time_precision?localParts(row.started_at,tz):null,day=row.local_date||at?.day;return day?{day,hour:at?.hour??null,platform:row.platform,row}:null;}
+ if(what==='earnings'){const at=row.started_at&&row.time_precision?localParts(row.started_at,tz):null,day=row.local_date||at?.day;return day?{day,hour:at?.hour??null,platform:appName(row.platform),row}:null;}
  if(what==='fuel')return row.local_date?{day:row.local_date,hour:null,platform:null,row}:null;
  const at=localParts(what==='trips'?row.started_at:what==='miles'?row.read_at:row.captured_at,tz);if(!at)return null;
  // A shift that ends after midnight is one working day, which turns over at 4 AM.
  if(what==='miles')return num(row.odometer)>0?{day:at.hour<4?shiftDay(at.day,-1):at.day,hour:at.hour,time:at.time,platform:null,row}:null;
- const platform=String(row.platform||'').replace(/^./,c=>c.toUpperCase());
+ const platform=appName(String(row.platform||'').replace(/^./,c=>c.toUpperCase()));
  return{day:at.day,hour:at.hour,time:at.time,platform,place:row.area||null,row};
 }
 function keyOf(item,group){
@@ -40,11 +54,11 @@ function keyOf(item,group){
 }
 const totals={
  earnings(items){
-  let gross=0,payouts=0,trips=0,tripsKnown=true,online=0,onlineGross=0,active=0,miles=0;const days=new Set();
+  let gross=0,payouts=0,trips=0,tripsKnown=true,online=0,onlineGross=0,active=0,unlabeled=0,miles=0;const days=new Set();
   for(const{row:r,day}of items){const a=num(r.amount)||0;if(r.pay_type==='payout'){payouts+=a;continue;}gross+=a;if(a)days.add(day);
    if(num(r.trip_count)!==null)trips+=num(r.trip_count);else if(a)tripsKnown=false;
-   const h=num(r.hours);if(h>0&&r.hours_type==='online'){online+=h;onlineGross+=a;}else if(h>0&&r.hours_type==='active')active+=h;miles+=num(r.miles)||0;}
-  return{gross:r2(gross),trips,...(tripsKnown?{}:{trips_note:'some rows have no trip count, so this is a minimum'}),days_worked:days.size,...(online?{online_hours:r2(online),gross_per_online_hour:r2(onlineGross/online)}:{}),...(active?{active_hours:r2(active)}:{}),...(miles?{rider_miles:r2(miles)}:{}),...(payouts?{payouts_not_in_gross:r2(payouts)}:{})};
+   const h=num(r.hours);if(h>0&&r.hours_type==='online'){online+=h;onlineGross+=a;}else if(h>0&&r.hours_type==='active')active+=h;else if(h>0)unlabeled+=h;miles+=num(r.miles)||0;}
+  return{gross:r2(gross),trips,...(tripsKnown?{}:{trips_note:'some rows have no trip count, so this is a minimum'}),days_worked:days.size,...(online?{online_hours:r2(online),gross_per_online_hour:r2(onlineGross/online)}:{}),...(active?{active_hours:r2(active)}:{}),...(unlabeled?{hours_not_labeled:r2(unlabeled)}:{}),...(miles?{[items.some(i=>DELIVERY.some(([app])=>app===i.platform))?'trip_and_delivery_miles':'rider_miles']:r2(miles)}:{}),...(payouts?{payouts_not_in_gross:r2(payouts)}:{})};
  },
  trips(items){
   let pay=0,minutes=0,timedPay=0,miles=0,milesPay=0,surge=0;
@@ -70,7 +84,7 @@ function odometerSpan(items){
  return{from_odometer:num(rows[a].odometer),to_odometer:num(rows[b].odometer),miles:r2(miles),miles_per_gallon:r2(miles/gallons)};
 }
 export function summarizeRecords(what,rows,{group='none',timeZone='America/New_York',from,to,platform}={}){
- const items=(rows||[]).map(r=>normalize(what,r,timeZone)).filter(i=>i&&(!from||i.day>=from)&&(!to||i.day<=to)&&(!platform||!i.platform||i.platform===platform));
+ const items=(what==='earnings'?foldEntries(rows):rows||[]).map(r=>normalize(what,r,timeZone)).filter(i=>i&&(!from||i.day>=from)&&(!to||i.day<=to)&&(!platform||!i.platform||i.platform===platform));
  const out={what,from,to,...(platform?{platform}:{}),total:totals[what](items)};
  if(!items.length)return{...out,note:'No '+(what==='fuel'?'fill-ups':what==='miles'?'odometer readings':what==='surge'?'surge sightings':what)+' saved for this period. That means nothing was logged, not that it was zero.'};
  if(what==='fuel'){const span=odometerSpan(items);if(span)out.odometer=span;out.latest=items.slice().sort((a,b)=>b.day.localeCompare(a.day)).slice(0,8).map(({row:r})=>({date:r.local_date,gallons:num(r.gallons),paid:num(r.total_cost),odometer:num(r.odometer),...(r.personal?{personal:true}:{})}));}
@@ -91,7 +105,7 @@ export function makeRecordLookup({load,timeZone='America/New_York'}){
   const what=input?.what,from=String(input?.from||''),to=String(input?.to||'');
   if(!totals[what])return{error:'what must be earnings, trips, fuel, miles or surge'};
   if(!validDay(from)||!validDay(to)||from>to)return{error:'from and to must be real dates, YYYY-MM-DD, first day first'};
-  const platform=['Uber','Empower','Lyft'].includes(input.platform)?input.platform:undefined,group=RECORDS_TOOL.input_schema.properties.group.enum.includes(input.group)?input.group:'none';
+  const platform=RECORDS_TOOL.input_schema.properties.platform.enum.includes(input.platform)?input.platform:undefined,group=RECORDS_TOOL.input_schema.properties.group.enum.includes(input.group)?input.group:'none';
   const rows=await load(what,{from:shiftDay(from,-1),to:shiftDay(to,1),platform,limit:MAX_ROWS});
   const out=summarizeRecords(what,rows,{group,timeZone,from,to,platform});
   return rows.length>=MAX_ROWS?{...out,warning:'Too many rows for one lookup, so totals may be incomplete. Ask for a shorter period.'}:out;
