@@ -1,10 +1,11 @@
-// Reads one picture a rideshare driver adds (Uber, Empower or Lyft earnings and trips, surge
+// Reads one picture a driver adds (ride or delivery app earnings and trips, surge
 // maps and alerts, a gas receipt or a dashboard) with the vision model and returns only the
 // driving numbers on it. Rider names, addresses, card digits and account details are never
 // returned, and the picture is never stored. The phone decides what is new and what to save.
 import {claudeJson,claudeImage} from './claude.mjs';
 
-export const APPS=['uber','empower','lyft','other'];
+export const APPS=['uber','empower','lyft','ubereats','doordash','grubhub','flex','spark','other'];
+const DELIVERY=new Set(['ubereats','doordash','grubhub','flex','spark']);
 export const SCREENS=['day_total','week_total','trip_list','day_list','ride_history','surge_map','surge_alerts','fuel_receipt','odometer','other'];
 const text=description=>({type:['string','null'],description}),number=description=>({type:['number','null'],description});
 const SCHEMA={type:'object',additionalProperties:false,required:['app','screen'],properties:{
@@ -14,7 +15,8 @@ const SCHEMA={type:'object',additionalProperties:false,required:['app','screen']
  date:text('The date or date range the screen is about, exactly as printed: "Mar 9 - Mar 16", "3/12", "Yesterday", "Today", "Thu, Mar 12", "All". Null if none is printed.'),
  selected_day:text('Uber weekly bar chart only: the label of the ONE highlighted bar, as day number and weekday, like "11 Wed". Null when no single bar is highlighted.'),
  total:{type:['object','null'],additionalProperties:false,description:'The big total on a day_total or week_total screen.',properties:{
-  amount:number('Dollars, like 132.40.'),trips:number('Trips or rides count shown.'),online:text('Online or active time exactly as shown, like "4 h 20 m".')}},
+  amount:number('Dollars, like 132.40.'),trips:number('Trips, rides, deliveries, offers or blocks completed. Not orders or packages inside a trip.'),online:text('Online or active time exactly as shown, like "4 h 20 m".'),
+  time_kind:{type:['string','null'],enum:['online','active',null],description:'Delivery apps only: what the label beside that time says. Online, dash, block or total time is "online"; active or delivery time is "active". Null when no label says.'}}},
  trips:{type:'array',maxItems:40,description:'One item per row of a trip_list or ride_history, top to bottom.',items:{type:'object',additionalProperties:false,required:['kind'],properties:{
   kind:{type:'string',enum:['trip','canceled','other'],description:'"other" is money that is not a ride: a quest, promotion, tip or adjustment row.'},
   date:text('Date printed on or above this row, if any.'),time:text('Clock time printed on the row, like "9:04 AM".'),
@@ -39,6 +41,7 @@ Choose the screen:
 - ride_history: single rides with dates (Empower "Ride history"). Put each ride's date in its row.
 - surge_map: a driver map. Return only dollar badges ("+$X" is per_trip, "+$X/active hr" is active_hour). Wait-time chips ("1-5 min"), road numbers and the earnings button are not surge. Skip a badge that is partly hidden or cut off by the edge. Give every badge its own place: the nearest printed town, neighborhood or road, with a direction when several share one ("Pikesville south"), and "Downtown Baltimore" or "North Baltimore" rather than a bare city name. A map with no dollar badges is surge_map with zones [].
 - surge_alerts: Empower notifications like "Surging $9 Rosemont" (kind alert, app empower). Skip "average suggested surge" lines.
+- Delivery apps (DoorDash Dasher is doordash, Grubhub for Drivers is grubhub, Amazon Flex is flex, Walmart Spark Driver is spark; an Uber screen showing only deliveries is ubereats, any other Uber screen is uber): a screen with one total for a day, a block, a dash or a single finished trip is day_total, also when it lists the orders under it; a total for a week is week_total. Use trip_list only when every row prints its own clock time, and day_list only for a list of days. An offer that has not been accepted yet is other. When both total time and active time are printed, give the total time. An amount marked estimated or pending counts as printed.
 - fuel_receipt: a pump receipt, gas-app receipt or fuel purchase.
 - odometer: a car dashboard showing total miles.
 A screenshot of a photo or of the camera counts as what the photo shows: read the receipt or the dashboard in it.
@@ -75,7 +78,7 @@ export function cleanReading(raw){
  if(screen==='day_total'||screen==='week_total'){
   out.selected_day=screen==='day_total'?stamp(raw.selected_day,SELECTED):null;
   const amount=between(raw.total?.amount,0,20000);
-  out.total=amount===null?null:{amount,trips:between(raw.total.trips,0,1000,Math.round),minutes:durationMinutes(raw.total.online)};
+  out.total=amount===null?null:{amount,trips:between(raw.total.trips,0,1000,Math.round),minutes:durationMinutes(raw.total.online),...(DELIVERY.has(app)?{time_kind:['online','active'].includes(raw.total.time_kind)?raw.total.time_kind:null}:{})};
  }
  if(screen==='trip_list'||screen==='ride_history')out.trips=list(raw.trips,40).map(t=>{
   const kind=['trip','canceled','other'].includes(t.kind)?t.kind:'trip';

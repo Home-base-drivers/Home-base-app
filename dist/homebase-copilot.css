@@ -1193,3 +1193,9 @@
 .hb-surge-app-list>button small{display:block;margin-top:3px;color:#8fa4b3;font-size:.58rem;line-height:1.2}
 .hb-surge-app-list>button.active{border-color:#249bff;background:rgba(36,155,255,.16)}
 .hb-surge-app-list>button.active b{color:#dff3ff}
+
+/* More than three tracked apps: the price strip scrolls sideways. A delivery app keeps its own accent. */
+.hb-platform-values.many{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(112px,1fr);overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none}
+.hb-platform-values.many::-webkit-scrollbar{display:none}
+.hb-platform-mini.hb-platform-own:before{background:var(--own);box-shadow:0 0 7px var(--own)}
+.hb-platform-mini.hb-platform-own .hb-platform-open{border-color:var(--own);color:var(--own)}

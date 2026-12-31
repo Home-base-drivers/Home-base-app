@@ -6,7 +6,13 @@
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.HomeBaseShots=api;})(typeof globalThis!=='undefined'?globalThis:this,function(){
  'use strict';
  const TZ='America/New_York',MAX_FILES=80,HOUR=3600000,MIN=60000;
- const APP={uber:'Uber',empower:'Empower',lyft:'Lyft'};
+ const Apps=(typeof globalThis!=='undefined'&&globalThis.HomeBasePlatforms)||(typeof module==='object'&&module.exports&&typeof require==='function'?require('./homebase-platforms.js'):null);
+ const APP={uber:'Uber',empower:'Empower',lyft:'Lyft',...Object.fromEntries((Apps?.DELIVERY||[]).map(d=>[d.shot,d.name]))};
+ // Uber Eats runs inside the Uber Driver app, whose totals cover rides and deliveries together. For a
+ // driver who only delivers, those screens are filed as Uber Eats.
+ const appOf=r=>r&&(r.app==='uber'||r.app==='ubereats')?Apps?.uberScreenApp()||'Uber':APP[r?.app]||null;
+ // Pay under either name on one day is the same money, so it is compared as one app.
+ const family=name=>name==='Uber Eats'?'Uber':name;
  const MONTHS=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'],WEEKDAYS=['sun','mon','tue','wed','thu','fri','sat'];
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const r2=n=>Math.round(n*100)/100,num=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?null:Number(v);
@@ -21,7 +27,7 @@
  const pretty=key=>new Date(key+'T12:00:00Z').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric',timeZone:'UTC'});
  function zoned(key,h,m,tz=TZ){const want=Date.UTC(+key.slice(0,4),+key.slice(5,7)-1,+key.slice(8,10),h,m);let t=want;for(let i=0;i<2;i++){const p=parts(t,tz);t+=want-Date.UTC(+p.key.slice(0,4),+p.key.slice(5,7)-1,+p.key.slice(8,10),p.h,p.m);}return t;}
  // Uber's day and week turn over at 4 AM, so a 12:30 AM trip belongs to the day before.
- const TURN={Uber:4};
+ const TURN={Uber:4,'Uber Eats':4};
  const appDay=(platform,ms,tz=TZ)=>{const p=parts(ms,tz);return p.h<(TURN[platform]||0)?shiftDay(p.key,-1):p.key;};
  const clockText=(ms,tz=TZ)=>new Date(ms).toLocaleTimeString('en-US',{timeZone:tz,hour:'numeric',minute:'2-digit'});
  function clock(text){const m=/^(\d{1,2}):(\d{2})(?::\d{2})?\s?(?:([ap])\.?m\.?)?$/i.exec(String(text||'').trim());if(!m||+m[2]>59||+m[1]>23)return null;let h=+m[1];const ap=m[3]?.toLowerCase();if(ap){if(h>12||!h)return null;h=h%12+(ap==='p'?12:0);}return{h,m:+m[2],exact:!!ap||h>12||h===0};}
@@ -89,6 +95,7 @@
  // shots: [{id,at,sure,reading,skip}] in the order they were taken or picked. existing: the driver's
  // saved rows (phone and account together). Pure: returns the rows to add and one line per picture.
  function planBatch(shots,existing={},{tz=TZ,now=Date.now(),surge=null,market='Baltimore'}={}){
+  if(Apps)existing={...existing,ledger:(existing.ledger||[]).map(r=>r&&Apps.canonical(r.platform)!==r.platform?{...r,platform:Apps.canonical(r.platform)}:r),trips:(existing.trips||[]).map(r=>r&&Apps.canonical(r.platform)!==r.platform?{...r,platform:Apps.canonical(r.platform)}:r)};
   const gross=(existing.ledger||[]).filter(r=>r&&r.payType!=='payout'&&Number.isFinite(num(r.earnings))),ledger=gross.slice(),out={ledger:[],trips:[],fills:[],fillUpdates:[],odometers:[],surge:[],items:[]};
   const ids=new Set([...(existing.ledger||[]).map(r=>String(r?.id)),...(existing.trips||[]).map(r=>String(r?.record_id)),...(existing.fills||[]).map(r=>String(r?.fillId)),...(existing.odometers||[]).map(r=>String(r?.readingId))]);
   const unique=base=>{let id=base,n=2;while(ids.has(id))id=base+'-'+n++;ids.add(id);return id;};
@@ -107,7 +114,7 @@
 
   let near={};
   for(const shot of ordered){
-   const r=shot.reading,platform=APP[r.app]||null;
+   const r=shot.reading,platform=appOf(r);
    if(r.unclear&&!shot.confirmed&&r.screen!=='other'&&!(r.screen==='surge_map'&&!r.zones?.length)){say(shot,'check','Part of this picture is hard to read. Check the numbers, then tick it.');continue;}
    if(['day_total','week_total','trip_list','day_list','ride_history'].includes(r.screen)&&!platform){say(shot,'check','I could not tell which app this is from.');continue;}
    if(r.screen==='day_total'){
@@ -116,7 +123,7 @@
     if(!range&&relative(r.date)&&askTime(shot))continue;
     const start=range?weekOf(r.date,shot.at,platform,tz):null,day=range?(start&&r.selected_day?dayInWeek(r.selected_day,start):null):r.date?printedDay(r.date,shot.at,platform,tz):appDay(platform,shot.at,tz);
     if(!day){say(shot,'check','I could not tell which day this total is for.');continue;}
-    claimDay(shot,platform,day,{amount:r.total.amount,trips:r.total.trips,minutes:r.total.minutes,hoursType:platform==='Uber'?'online':'active'});
+    claimDay(shot,platform,day,{amount:r.total.amount,trips:r.total.trips,minutes:r.total.minutes,hoursType:family(platform)==='Uber'?'online':Apps?.isDelivery(platform)?r.total.time_kind||'unknown':'active'});
    }else if(r.screen==='week_total'){
     if(!r.total){say(shot,'check','No week total could be read.');continue;}
     if(relative(r.date)&&askTime(shot))continue;
@@ -125,7 +132,7 @@
    }else if(r.screen==='day_list'){
     if(!r.days?.length){say(shot,'check','No days could be read.');continue;}
     if(r.days.some(d=>relative(d.date))&&askTime(shot))continue;
-    for(const d of r.days){const day=printedDay(d.date,shot.at,platform,tz);if(!day){say(shot,'check','I could not read the date of the '+money(d.amount)+' day.');continue;}if(d.amount>0||d.rides>0)claimDay(shot,platform,day,{amount:d.amount,trips:d.rides,minutes:d.minutes,miles:d.miles,hoursType:'active'});}
+    for(const d of r.days){const day=printedDay(d.date,shot.at,platform,tz);if(!day){say(shot,'check','I could not read the date of the '+money(d.amount)+' day.');continue;}if(d.amount>0||d.rides>0)claimDay(shot,platform,day,{amount:d.amount,trips:d.rides,minutes:d.minutes,miles:d.miles,hoursType:Apps?.isDelivery(platform)?'unknown':'active'});}
    }else if(r.screen==='trip_list'||r.screen==='ride_history'){
     if(!r.trips?.length){say(shot,'skip','No trips on this screen.');continue;}
     let head=r.date||null;
@@ -187,22 +194,22 @@
   // Trips: the same app and minute with the same pay (or the same length and miles) is the same trip.
   const timed=(existing.trips||[]).filter(t=>Number.isFinite(Date.parse(t?.request_time))),known=[...timed.map(t=>({platform:t.platform,at:Date.parse(t.request_time),amount:num(t.fare),minutes:num(t.trip_time),miles:num(t.trip_distance)})),
    ...gross.filter(r=>r.timePrecision&&Number.isFinite(Date.parse(r.startedAt))).map(r=>({platform:r.platform,at:Date.parse(r.startedAt),amount:num(r.earnings),minutes:null,miles:num(r.miles)}))];
-  const byMinute=new Map();for(const t of known){const k=t.platform+'|'+Math.floor(t.at/MIN);(byMinute.get(k)||byMinute.set(k,[]).get(k)).push(t);}
+  const byMinute=new Map();for(const t of known){const k=family(t.platform)+'|'+Math.floor(t.at/MIN);(byMinute.get(k)||byMinute.set(k,[]).get(k)).push(t);}
   const freshTrips=[];
   for(const t of trips){
    if(t.kind==='canceled'&&!t.amount){say(t.shot,'saved');continue;}
-   const k=t.platform+'|'+Math.floor(t.at/MIN),here=byMinute.get(k)||[];
+   const k=family(t.platform)+'|'+Math.floor(t.at/MIN),here=byMinute.get(k)||[];
    const twin=here.find(x=>same(x.amount,t.amount))||here.find(x=>t.minutes>0&&t.miles>0&&x.miles!==null&&Math.abs(x.miles-t.miles)<.02&&(x.minutes===null||Math.abs(x.minutes-t.minutes)<.2));
    if(twin){say(t.shot,'saved');if(!same(twin.amount,t.amount)&&t.amount>twin.amount)say(t.shot,'saved','The '+t.time+' trip now shows '+money(t.amount)+', up from '+money(twin.amount)+'. The day total screen adds the difference.');continue;}
    (byMinute.get(k)||byMinute.set(k,[]).get(k)).push(t);freshTrips.push(t);
   }
-  const itemized=new Map(),bump=(platform,day,a)=>{const k=platform+'|'+day;itemized.set(k,r2((itemized.get(k)||0)+a));};
+  const itemized=new Map(),bump=(platform,day,a)=>{const k=family(platform)+'|'+day;itemized.set(k,r2((itemized.get(k)||0)+a));};
   for(const t of known.slice(0,timed.length))bump(t.platform,appDay(t.platform,t.at,tz),t.amount||0);
   for(const r of gross)if(r.timePrecision&&Number.isFinite(Date.parse(r.startedAt))&&!timed.some(t=>t.platform===r.platform&&Math.floor(Date.parse(t.request_time)/MIN)===Math.floor(Date.parse(r.startedAt)/MIN)&&same(num(t.fare),num(r.earnings))))bump(r.platform,ledgerDay(r,tz),num(r.earnings));
   for(const t of freshTrips)bump(t.platform,t.day,t.amount);
 
-  const weekRow=(platform,day)=>ledger.find(r=>r.platform===platform&&weekRowStart(r)===monday(day));
-  const rowsOf=(platform,day)=>ledger.filter(r=>r.platform===platform&&!weekRowStart(r)&&ledgerDay(r,tz)===day);
+  const weekRow=(platform,day)=>ledger.find(r=>family(r.platform)===family(platform)&&weekRowStart(r)===monday(day));
+  const rowsOf=(platform,day)=>ledger.filter(r=>family(r.platform)===family(platform)&&!weekRowStart(r)&&ledgerDay(r,tz)===day);
   // Trips are always kept as detail. They become earnings only for a day with no total yet.
   const tripDays=new Map();for(const t of freshTrips){const k=t.platform+'|'+t.day;(tripDays.get(k)||tripDays.set(k,[]).get(k)).push(t);}
   for(const [k,list] of tripDays){
@@ -217,7 +224,7 @@
    const byShot=new Map();for(const t of list)(byShot.get(t.shot)||byShot.set(t.shot,[]).get(t.shot)).push(t);
    for(const [shot,l] of byShot)say(shot,'new',plural(l.length,l.some(t=>t.kind!=='trip')?'new line':'new trip')+' on '+pretty(day)+' ('+platform+'), '+money(l.reduce((s,t)=>s+t.amount,0))+(total?'. Kept as trip detail; the day is counted once.':'.'));
    // Uber only: its trip pay is the same money as its day total. Empower's list is after fees.
-   if(total&&platform==='Uber'&&!days.has(k)&&!weekRow(platform,day)){const got=sums(rowsOf(platform,day)).amount,all=itemized.get(k)||0;if(all-got>.005)days.set(k,{platform,day,amount:all,trips:null,minutes:null,hoursType:'unknown',shot:list[0].shot,also:[],fromTrips:true});}
+   if(total&&family(platform)==='Uber'&&!days.has(k)&&!weekRow(platform,day)){const got=sums(rowsOf(platform,day)).amount,all=itemized.get(family(platform)+'|'+day)||0;if(all-got>.005)days.set(k,{platform,day,amount:all,trips:null,minutes:null,hoursType:'unknown',shot:list[0].shot,also:[],fromTrips:true});}
   }
   for(const t of trips){const i=items.get(t.shot.id);if(i.status==='saved'&&!i.lines.length)i.lines.push('These trips are already saved.');}
 
@@ -236,7 +243,7 @@
 
   // Week totals: filed once the week is over, and only for what its days do not already hold.
   for(const w of [...weeks.values()].sort((a,b)=>a.start.localeCompare(b.start))){
-   const end=shiftDay(w.start,6),label=w.platform+' week '+pretty(w.start)+' to '+pretty(end),rows=ledger.filter(r=>r.platform===w.platform&&(weekRowStart(r)?weekRowStart(r)===w.start:(d=>d>=w.start&&d<=end)(ledgerDay(r,tz)||''))),got=sums(rows),left=r2(w.amount-got.amount);
+   const end=shiftDay(w.start,6),label=w.platform+' week '+pretty(w.start)+' to '+pretty(end),rows=ledger.filter(r=>family(r.platform)===family(w.platform)&&(weekRowStart(r)?weekRowStart(r)===w.start:(d=>d>=w.start&&d<=end)(ledgerDay(r,tz)||''))),got=sums(rows),left=r2(w.amount-got.amount);
    for(const s of w.also)say(s,'saved',label+' is covered by a later screenshot in this batch.');
    if(Math.abs(left)<.005){say(w.shot,'saved',label+' '+money(w.amount)+': matches what is saved.');continue;}
    const over=w.shot.at>=zoned(shiftDay(w.start,7),TURN[w.platform]||0,0,tz);
@@ -414,12 +421,12 @@
   return new Promise(resolve=>{
    document.getElementById('hbShotsReview')?.remove();
    const box=document.createElement('div'),open=new Set(),tz=zone();box.id='hbShotsReview';box.className='hb-read-review';box.setAttribute('role','dialog');box.setAttribute('aria-modal','true');box.setAttribute('aria-label','Check your screenshots');document.body.append(box);
-   const field=(s,[path,label,type,value],guess)=>{const day=type==='date'&&guess?guess:type==='date'?(s.reading.screen==='day_total'&&s.reading.selected_day?dayInWeek(s.reading.selected_day,weekOf(s.reading.date,s.at,APP[s.reading.app],tz)||'2026-01-05'):printedDay(value,s.at,APP[s.reading.app],tz)):null;return'<label>'+esc(label)+(type==='check'?'<input type="checkbox" data-shot="'+s.id+'" data-path="'+path+'"'+(value?' checked':'')+'>':'<input type="'+(type==='date'?'date':'text')+'"'+(type==='number'?' inputmode="decimal"':'')+' data-shot="'+s.id+'" data-path="'+path+'" value="'+esc(type==='date'?day||'':value??'')+'">')+'</label>';};
+   const field=(s,[path,label,type,value],guess)=>{const day=type==='date'&&guess?guess:type==='date'?(s.reading.screen==='day_total'&&s.reading.selected_day?dayInWeek(s.reading.selected_day,weekOf(s.reading.date,s.at,appOf(s.reading),tz)||'2026-01-05'):printedDay(value,s.at,appOf(s.reading),tz)):null;return'<label>'+esc(label)+(type==='check'?'<input type="checkbox" data-shot="'+s.id+'" data-path="'+path+'"'+(value?' checked':'')+'>':'<input type="'+(type==='date'?'date':'text')+'"'+(type==='number'?' inputmode="decimal"':'')+' data-shot="'+s.id+'" data-path="'+path+'" value="'+esc(type==='date'?day||'':value??'')+'">')+'</label>';};
    const draw=()=>{
     const plan=planOf(shots,records),order={check:0,failed:1,new:2,saved:3,skip:4,off:5},rows=plan.items.map((item,i)=>({item,shot:shots[i]})).sort((a,b)=>order[a.item.status]-order[b.item.status]),top=box.querySelector('.hb-shot-list')?.scrollTop||0;
     box.innerHTML='<style>'+STYLE+'</style><div class="hb-read-card"><h3>Check your screenshots</h3><p class="hb-read-note" role="status">'+esc(summary(plan))+(head?' '+esc(head):'')+' Nothing is saved until you tap Save.</p><div class="hb-shot-list">'+rows.map(({item,shot:s})=>{
      const fields=s.reading&&!s.skip?(FIELDS[s.reading.screen]?.(s)||[]):[],show=open.has(s.id)||item.needsTime||item.guess;
-     return'<div class="hb-shot">'+(s.thumb?'<img alt="" src="'+s.thumb+'">':'<span data-thumb="'+s.id+'"></span>')+'<div><div class="hb-shot-top"><input type="checkbox" data-on="'+s.id+'" aria-label="Include '+esc(TITLE[item.kind])+'"'+(s.skip||item.status==='check'&&!item.adds||!s.reading?'':' checked')+(s.reading?'':' disabled')+'><b>'+esc((APP[s.reading?.app]?APP[s.reading.app]+' ':'')+(TITLE[item.kind]||'Picture').toLowerCase().replace(/^./,c=>APP[s.reading?.app]?c:c.toUpperCase()))+'</b><span class="hb-tag '+item.status+'">'+BADGE[item.status]+'</span></div>'+item.lines.map(l=>'<p>'+esc(l)+'</p>').join('')+
+     return'<div class="hb-shot">'+(s.thumb?'<img alt="" src="'+s.thumb+'">':'<span data-thumb="'+s.id+'"></span>')+'<div><div class="hb-shot-top"><input type="checkbox" data-on="'+s.id+'" aria-label="Include '+esc(TITLE[item.kind])+'"'+(s.skip||item.status==='check'&&!item.adds||!s.reading?'':' checked')+(s.reading?'':' disabled')+'><b>'+esc((appOf(s.reading)?appOf(s.reading)+' ':'')+(TITLE[item.kind]||'Picture').toLowerCase().replace(/^./,c=>appOf(s.reading)?c:c.toUpperCase()))+'</b><span class="hb-tag '+item.status+'">'+BADGE[item.status]+'</span></div>'+item.lines.map(l=>'<p>'+esc(l)+'</p>').join('')+
       (show?'<div class="hb-shot-fields"><label>Picture taken<input type="datetime-local" data-time="'+s.id+'" value="'+localInput(s.at,tz)+'"></label>'+fields.map(f=>field(s,f,item.guess)).join('')+'</div>':fields.length?'<button type="button" class="hb-shot-fix" data-fix="'+s.id+'">Fix a number</button>':'')+'</div></div>';}).join('')+
      '</div><div class="hb-read-actions"><button type="button" id="hbShotsCancel">Cancel</button><button type="button" id="hbShotsSave" class="primary-action"'+(plan.items.some(i=>i.adds||['saved','skip'].includes(i.status))?'':' disabled')+'>'+(plan.counts.earnings+plan.counts.trips+plan.counts.fills+plan.counts.odometers+plan.counts.surge?'Save':'Done')+'</button></div></div>';
     const list=box.querySelector('.hb-shot-list');list.scrollTop=top;
@@ -463,11 +470,12 @@
   return summary(plan).replace(/^New:/,'Saved:').replace('Nothing new to add.','Nothing new to add. Your records are up to date.');
  }
 
+ const tracked=join=>{try{return currentApps.map(a=>a.name).join(join)||'Uber'+join+'Empower';}catch{return'Uber'+join+'Empower';}};
  function mount(rootEl){
   if(!rootEl||rootEl.querySelector('#hbShots'))return;
   const s=document.createElement('section'),st=window.HomeBaseInternalAI?.planStatus?.(),left=st&&Number.isFinite(Number(st.daily_images))?Math.max(0,Number(st.daily_images)-(Number(st.images_today)||0)):null;s.id='hbShots';s.className='workspace-section';
-  s.innerHTML='<h3>ADD DRIVING SCREENSHOTS</h3><p class="earnings-data-note">Choose up to '+MAX_FILES+' at once: Uber, Empower, surge maps, gas receipts and your odometer. Home Base AI skips what you already saved and shows you the list before filing anything. The pictures are not kept.'+(left!==null?' '+plural(left,'AI reading')+' left today.':'')+'</p>'+
-   '<label class="csv-upload"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5M4 15v5h16v-5"/></svg><div><b>Add driving screenshots</b><span>Uber · Empower · Lyft · gas · odometer</span></div><em>CHOOSE</em><input id="hbShotsInput" type="file" accept="image/*" multiple></label><p class="earnings-data-note" id="hbShotsStatus" role="status" aria-live="polite"></p>';
+  s.innerHTML='<h3>ADD DRIVING SCREENSHOTS</h3><p class="earnings-data-note">Choose up to '+MAX_FILES+' at once: '+esc(tracked(', '))+', surge maps, gas receipts and your odometer. Home Base AI skips what you already saved and shows you the list before filing anything. The pictures are not kept.'+(left!==null?' '+plural(left,'AI reading')+' left today.':'')+'</p>'+
+   '<label class="csv-upload"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5M4 15v5h16v-5"/></svg><div><b>Add driving screenshots</b><span>'+esc(tracked(' · '))+' · gas · odometer</span></div><em>CHOOSE</em><input id="hbShotsInput" type="file" accept="image/*" multiple></label><p class="earnings-data-note" id="hbShotsStatus" role="status" aria-live="polite"></p>';
   // First thing on Earnings: it is what a driver does after a shift, and the screen below is long.
   const anchor=rootEl.querySelector('#hbWeeklyReport'),hero=rootEl.querySelector('.dashboard-hero');if(anchor)anchor.before(s);else if(hero)hero.after(s);else rootEl.prepend(s);
   const line=s.querySelector('#hbShotsStatus');
